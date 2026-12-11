@@ -1,5 +1,5 @@
 -- 異世界農莊：戰勝後可耕作的永久邊境地，以及六小時租地。
--- 在新專案已執行 20261003_isekai_frontier_battles.sql 的資料庫執行一次。
+-- 在已建立邊境戰資料表與函式的資料庫執行一次；舊專案可先執行 sql-editor/isekai_farm_existing_project_setup.sql。
 BEGIN;
 ALTER TABLE public.isekai_frontier_claims
   ADD COLUMN IF NOT EXISTS lease_holder_id varchar(255),

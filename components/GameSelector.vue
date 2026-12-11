@@ -34,14 +34,14 @@ const gameDict = {
   'happyFarm': { name: '🌻 單字開心農場', path: '/game-happy-farm', class: 'monopoly-btn' },
   'isekaiFarm': { name: '✧ 單字異世界悠閒農莊', path: '/game-isekai-farm', class: 'monopoly-btn' },
   'alchemyAtelier': { name: '⚗️ 單字鍊金工房', path: '/game-alchemy-atelier', class: 'monopoly-btn' },
-  'chess': { name: '♔ 單字西洋棋', path: '/game-chess', class: 'monopoly-btn' },
   'vocabularyCity': { name: '🏙️ 單字城市建造家', path: '/game-vocabulary-city', class: 'monopoly-btn' },
+  'convenienceStore': { name: '🏪 單字便利商店', path: '/game-convenience-store', class: 'monopoly-btn' },
   'vocabularyZoo': { name: '🦁 單字模擬動物園', path: '/game-vocabulary-zoo', class: 'monopoly-btn' },
   'vocabularyStairs': { name: '🪜 單字小朋友下樓梯', path: '/game-vocabulary-stairs', class: 'monopoly-btn' },
   'vocabularyCircus': { name: '🎪 單字馬戲團', path: '/game-vocabulary-circus', class: 'monopoly-btn' },
   'vocabularyCandy': { name: '🍬 單字 Candy Crush', path: '/game-vocabulary-candy', class: 'monopoly-btn' },
   'vocabularySubway': { name: '🚇 單字地鐵跑酷', path: '/game-vocabulary-subway', class: 'monopoly-btn' },
-  'convenienceStore': { name: '🏪 單字便利商店', path: '/game-convenience-store', class: 'monopoly-btn' },
+  'chess': { name: '♔ 單字西洋棋', path: '/game-chess', class: 'monopoly-btn' },
   'go': { name: '⚫ 單字圍棋', path: '/game-go', class: 'monopoly-btn' },
   'xiangqi': { name: '帥 單字象棋', path: '/game-xiangqi', class: 'monopoly-btn' },
   'railwayTour': { name: '🚂 單字鐵路旅遊高手', path: '/game-railway-tour', class: 'monopoly-btn' },
@@ -245,40 +245,14 @@ onMounted(async () => {
       return; 
     }
 
-    if (settings.game_categories && settings.game_categories.length > 0) {
+    if (Array.isArray(settings.game_categories)) {
       dynamicCategories.value = settings.game_categories.map((c, i) => ({
         id: c.id || `cat_${i}`,
         name: c.name || c.category_name || `分類 ${i+1}`,
-        games: c.games || []
+        games: Array.isArray(c.games) ? [...c.games] : []
       }));
-      if (!dynamicCategories.value.some(cat => cat.games.includes('monopolyDual'))) {
-        const pvpCategory = dynamicCategories.value.find(cat => cat.games.includes('battle'));
-        if (pvpCategory) pvpCategory.games.unshift('monopolyDual');
-        else dynamicCategories.value.push({ id: 'monopoly_dual_category', name: '⚔️ 雙人對戰', games: ['monopolyDual'] });
-      }
-      if (!dynamicCategories.value.some(cat => cat.games.includes('pikavolleyDual'))) {
-        const pvpCategory = dynamicCategories.value.find(cat => cat.games.includes('battle') || cat.games.includes('monopolyDual'));
-        if (pvpCategory) pvpCategory.games.push('pikavolleyDual');
-        else dynamicCategories.value.push({ id: 'pikavolley_dual_category', name: '⚔️ 雙人對戰', games: ['pikavolleyDual'] });
-      }
-      if (!dynamicCategories.value.some(cat => cat.games.includes('angrybirdsDual'))) {
-        const pvpCategory = dynamicCategories.value.find(cat => cat.games.includes('battle') || cat.games.includes('pikavolleyDual'));
-        if (pvpCategory) pvpCategory.games.push('angrybirdsDual');
-        else dynamicCategories.value.push({ id: 'angrybirds_dual_category', name: '⚔️ 雙人對戰', games: ['angrybirdsDual'] });
-      }
-      const hasMonopoly = dynamicCategories.value.some(cat => cat.games.includes('monopoly'));
-      if (!hasMonopoly && dynamicCategories.value.length > 0) dynamicCategories.value[0].games.unshift('monopoly');
-      const hasHappyFarm = dynamicCategories.value.some(cat => cat.games.includes('happyFarm'));
-      if (!hasHappyFarm && dynamicCategories.value.length > 0) dynamicCategories.value[0].games.push('happyFarm');
-      const hasIsekaiFarm = dynamicCategories.value.some(cat => cat.games.includes('isekaiFarm'));
-      if (!hasIsekaiFarm && dynamicCategories.value.length > 0) dynamicCategories.value[0].games.push('isekaiFarm');
-      const hasAlchemyAtelier = dynamicCategories.value.some(cat => cat.games.includes('alchemyAtelier'));
-      if (!hasAlchemyAtelier && dynamicCategories.value.length > 0) dynamicCategories.value[0].games.push('alchemyAtelier');
-      const hasConvenienceStore = dynamicCategories.value.some(cat => cat.games.includes('convenienceStore'));
-      if (!hasConvenienceStore && dynamicCategories.value.length > 0) dynamicCategories.value[0].games.push('convenienceStore');
-      const hasRailwayTour = dynamicCategories.value.some(cat => cat.games.includes('railwayTour'));
-      if (!hasRailwayTour && dynamicCategories.value.length > 0) dynamicCategories.value[0].games.push('railwayTour');
-      for (const gameId of ['chess', 'go', 'xiangqi', 'vocabularyCity', 'vocabularyZoo']) {
+      // 舊站已儲存的分類仍由後台管理；只補入尚未排版的新遊戲。
+      for (const gameId of ['chess', 'go', 'xiangqi', 'vocabularyZoo', 'vocabularyCity', 'convenienceStore']) {
         if (!dynamicCategories.value.some(cat => cat.games.includes(gameId)) && dynamicCategories.value.length) {
           dynamicCategories.value[0].games.push(gameId);
         }
@@ -287,17 +261,11 @@ onMounted(async () => {
         const arcade = dynamicCategories.value.find(cat => cat.games.includes('tetris')) || dynamicCategories.value[0];
         if (arcade) arcade.games.push('vocabularyStairs');
       }
-      if (!dynamicCategories.value.some(cat => cat.games.includes('vocabularyCircus'))) {
-        const arcade = dynamicCategories.value.find(cat => cat.games.includes('tetris')) || dynamicCategories.value[0];
-        if (arcade) arcade.games.push('vocabularyCircus');
-      }
-      if (!dynamicCategories.value.some(cat => cat.games.includes('vocabularyCandy'))) {
-        const arcade = dynamicCategories.value.find(cat => cat.games.includes('tetris')) || dynamicCategories.value[0];
-        if (arcade) arcade.games.push('vocabularyCandy');
-      }
-      if (!dynamicCategories.value.some(cat => cat.games.includes('vocabularySubway'))) {
-        const arcade = dynamicCategories.value.find(cat => cat.games.includes('tetris')) || dynamicCategories.value[0];
-        if (arcade) arcade.games.push('vocabularySubway');
+      for (const gameId of ['vocabularyCircus', 'vocabularyCandy', 'vocabularySubway']) {
+        if (!dynamicCategories.value.some(cat => cat.games.includes(gameId))) {
+          const arcade = dynamicCategories.value.find(cat => cat.games.includes('tetris')) || dynamicCategories.value[0];
+          if (arcade) arcade.games.push(gameId);
+        }
       }
       const hasShooting = dynamicCategories.value.some(cat => cat.games.includes('vocshooting'));
       if (!hasShooting && dynamicCategories.value.length > 0) {
@@ -305,12 +273,10 @@ onMounted(async () => {
       }
       const hasVerbing = dynamicCategories.value.some(cat => cat.games.includes('verbing'));
       const hasVerbAmuPark = dynamicCategories.value.some(cat => cat.games.includes('verbAmuPark'));
-      const hasVerbMonopoly = dynamicCategories.value.some(cat => cat.games.includes('verbMonopoly'));
       const hasVocReviewing = dynamicCategories.value.some(cat => cat.games.includes('vocReviewing'));
       if (dynamicCategories.value.length > 0) {
         if (!hasVerbing) dynamicCategories.value[dynamicCategories.value.length - 1].games.push('verbing');
         if (!hasVerbAmuPark) dynamicCategories.value[dynamicCategories.value.length - 1].games.push('verbAmuPark');
-        if (!hasVerbMonopoly) dynamicCategories.value[dynamicCategories.value.length - 1].games.push('verbMonopoly');
         if (!hasVocReviewing) dynamicCategories.value[dynamicCategories.value.length - 1].games.push('vocReviewing');
       }
     }

@@ -1,5 +1,5 @@
 -- 單字異世界悠閒農莊：邊境戰改為同人數隊伍戰鬥。
--- 先執行 20261003_isekai_frontier_farmland.sql；在新專案 Supabase SQL Editor 執行一次。
+-- 先執行 20261003_isekai_frontier_farmland.sql；在網站所連接的 Supabase SQL Editor 執行一次。
 BEGIN;
 
 ALTER TABLE public.isekai_frontier_battles
