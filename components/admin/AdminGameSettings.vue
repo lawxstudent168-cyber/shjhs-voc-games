@@ -1,15 +1,39 @@
 <script setup>
 const props = defineProps({ config: Object });
+const toggleMonopolyDuel = event => {
+  const disabled = (props.config.disabled_games || []).filter(id => id !== 'monopolyDual');
+  props.config.disabled_games = event.target.checked ? disabled : [...disabled, 'monopolyDual'];
+};
+const togglePikavolleyDuel = event => {
+  const disabled = (props.config.disabled_games || []).filter(id => id !== 'pikavolleyDual');
+  props.config.disabled_games = event.target.checked ? disabled : [...disabled, 'pikavolleyDual'];
+};
+const toggleAngrybirdsDuel = event => {
+  const disabled = (props.config.disabled_games || []).filter(id => id !== 'angrybirdsDual');
+  props.config.disabled_games = event.target.checked ? disabled : [...disabled, 'angrybirdsDual'];
+};
 </script>
 
 <template>
   <div class="settings-section">
+    <div class="setting-item highlight-item" style="flex-direction:column;align-items:stretch;gap:8px;background:#e3f2fd;border-color:#81b7d4;">
+      <label style="color:#155079;font-size:1.1rem;font-weight:800;">🪜 單字小朋友下樓梯</label>
+      <div class="multi-input" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        遊玩滿 <input type="number" min="5" max="180" v-model.number="config.stairs_quiz_min_seconds" class="retro-input num-input" />
+        ～ <input type="number" min="5" max="180" v-model.number="config.stairs_quiz_max_seconds" class="retro-input num-input" /> 秒出一題；
+        答錯暫停 <input type="number" min="0" max="30" v-model.number="config.stairs_wrong_pause_seconds" class="retro-input num-input" /> 秒。
+      </div>
+      <small>預設 30～40 秒出題、答錯暫停 3 秒。問答及分頁切換期間不計入遊玩時間。</small>
+    </div>
     
     <!-- 🚦 伺服器流量管理：對戰遊戲開放控制 -->
     <div class="setting-item highlight-item" style="flex-direction: column; align-items: stretch; gap: 10px; background: #ffebee; border-color: #f44336; margin-bottom: 25px;">
       <label style="color: #c62828; font-size: 1.2rem; border-bottom: 1px dashed #f44336; padding-bottom: 5px;">🚦 伺服器流量管理：對戰遊戲開放控制</label>
       <p style="color: #d32f2f; font-weight: bold; margin: 0; font-size: 0.95rem;">(當本月 Supabase 免費額度即將耗盡時，可在此關閉對戰遊戲功能，首頁將對學生顯示 🔒維護中)</p>
       <div style="display: flex; flex-wrap: wrap; gap: 20px; margin-top: 10px; font-weight: bold;">
+        <label><input type="checkbox" :checked="!config.disabled_games?.includes('monopolyDual')" @change="toggleMonopolyDuel" style="transform: scale(1.3); margin-right: 5px;" /> 🏘️ 單字大富翁（雙人）</label>
+        <label><input type="checkbox" :checked="!config.disabled_games?.includes('pikavolleyDual')" @change="togglePikavolleyDuel" style="transform: scale(1.3); margin-right: 5px;" /> ⚡ 皮卡丘排球（雙人）</label>
+        <label><input type="checkbox" :checked="!config.disabled_games?.includes('angrybirdsDual')" @change="toggleAngrybirdsDuel" style="transform: scale(1.3); margin-right: 5px;" /> 🐦 單字憤怒鳥（雙人）</label>
         <label><input type="checkbox" v-model="config.enable_battle" style="transform: scale(1.3); margin-right: 5px;" /> ⚔️ 單字方塊陣</label>
         <label><input type="checkbox" v-model="config.enable_tenchi" style="transform: scale(1.3); margin-right: 5px;" /> 🐎 吞食天地</label>
         <label><input type="checkbox" v-model="config.enable_tarot21" style="transform: scale(1.3); margin-right: 5px;" /> 🃏 塔羅21點</label>
@@ -173,7 +197,8 @@ const props = defineProps({ config: Object });
     </div>
 
     <div class="setting-card highlight-item" style="background: #ffcdd2; border-color: #b71c1c;">
-        <h3 class="card-title angrybirds" style="background: #b71c1c; color: #fff; border-color: #b71c1c;">🐦 單字憤怒鳥</h3>
+        <h3 class="card-title angrybirds" style="background: #b71c1c; color: #fff; border-color: #b71c1c;">🐦 單字憤怒鳥（單人與雙人共用設定）</h3>
+        <p style="margin: 0 0 8px; color: #6d3333;">雙人版的勝利目標沿用「單字方塊陣」的目標分數設定，每完成一字計一分。</p>
         <div class="field-row">
           <label>🕳️ 單字預設挖空：</label>
           <div class="input-group">
@@ -342,13 +367,13 @@ const props = defineProps({ config: Object });
       <label style="color:#f57f17; margin-bottom: 10px; font-weight: bold;">🗣️ 英語口說學霸 / 多元評量 (game-speakno1):</label>
 
       <div class="multi-input" style="margin-bottom: 10px;">
-        單字唸對加<input type="number" v-model="config.speak_word_score" class="retro-input num-input" />分,
-        唸錯扣<input type="number" v-model="config.speak_word_penalty" class="retro-input num-input" />分,
-        句子滿分<input type="number" v-model="config.speak_sentence_score" class="retro-input num-input" />分
+        固定配分：每句 100 分，依該句英文單字數平均分配；三句全部完成後，以 300 分為總分。
       </div>
 
-      <div style="width: 100%; color: #f57f17; font-weight: bold; margin-bottom: 5px;">📝 自訂口說測驗句子 (一行一句，格式：英文|中文)：</div>
-      <textarea v-model="config.speak_sentences" class="retro-input" style="width: 100%; height: 120px; font-family: monospace; line-height: 1.5; padding: 10px;" placeholder="例如：\nHow are you?|你好嗎？\nI am a student.|我是一個學生。"></textarea>
+      <div class="speak-manager-link">
+        <div><strong>📝 分年級句子題庫</strong><small>七、八、九年級分開管理；輸入英文會自動產生中文翻譯。</small></div>
+        <NuxtLink to="/admin/speakno1-manager">前往句子管理 →</NuxtLink>
+      </div>
     </div>
 
 
@@ -387,7 +412,7 @@ const props = defineProps({ config: Object });
 
 
     <div class="setting-item highlight-item" style="background: #fffde7; border-color: #fbc02d; flex-direction: column; align-items: stretch;">
-      <label style="color:#f57f17; margin-bottom: 10px; font-weight: bold;">⚡ 皮卡丘排球 (半回合制):</label>
+      <label style="color:#f57f17; margin-bottom: 10px; font-weight: bold;">⚡ 皮卡丘排球（單人與雙人共用設定）：</label>
 
       <div class="multi-input" style="margin-bottom: 10px;">
         全局限時<input type="number" v-model="config.pikavolley_time_limit" class="retro-input num-input" />秒, 
@@ -766,6 +791,10 @@ const props = defineProps({ config: Object });
 .multi-input { display: flex; align-items: center; gap: 5px; font-size: 0.9rem; flex-wrap: wrap; }
 .num-input { width: 65px; text-align: center; padding: 5px; font-size: 1rem; background: var(--input-bg); color: var(--text-main); border: var(--border-width) solid var(--border-color); border-radius: 4px; outline: none; }
 .retro-input { padding: 8px; border: var(--border-width) solid var(--border-color); border-radius: var(--radius-element); background: var(--input-bg); color: var(--text-main); font-family: inherit; font-weight: bold; }
+.speak-manager-link { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px; box-sizing: border-box; border-radius: 8px; background: rgba(255,255,255,.65); color: #9a3412; }
+.speak-manager-link div { display: flex; flex-direction: column; gap: 4px; }
+.speak-manager-link small { color: #64748b; }
+.speak-manager-link a { flex: 0 0 auto; padding: 9px 12px; border-radius: 7px; background: #c2410c; color: white; text-decoration: none; font-weight: 900; }
 
 .setting-card { background: var(--tab-bg); border: var(--border-width) solid var(--border-color); border-radius: var(--radius-element); padding: 15px; display: flex; flex-direction: column; gap: 10px; }
 .card-title { margin: -15px -15px 15px -15px; padding: 10px 15px; font-weight: 900; font-size: 1.1rem; border-bottom: var(--border-width) solid var(--border-color); border-radius: var(--radius-element) var(--radius-element) 0 0; }

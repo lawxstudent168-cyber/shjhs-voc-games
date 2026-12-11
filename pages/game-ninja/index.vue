@@ -1,4 +1,6 @@
 <script setup>
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 
 useHead({
@@ -53,7 +55,7 @@ const speakWord = (text) => {
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
     utterance.rate = 0.9;
-    window.speechSynthesis.speak(utterance);
+    window.speechSynthesis.speak(prepareEnglishUtterance(utterance));
   }
 };
 
@@ -127,7 +129,7 @@ onMounted(async () => {
 
     const { version, volume, unit } = route.query;
     if (version && volume && unit) {
-      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).eq('volume', volume).eq('unit', unit);
+      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
       
       if (data) {
           // 🌟 核心過濾器：過濾掉包含「空白」的片語或句子，只保留純單字

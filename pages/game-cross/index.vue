@@ -1,4 +1,6 @@
 <script setup>
+import { resolveTarotGradeRule } from '~/lib/grade-access-settings';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { ref, onMounted, computed, onUnmounted } from 'vue';
 import confetti from 'canvas-confetti';
 import { useBgmUnlock } from '~/composables/useBgmUnlock';
@@ -50,8 +52,8 @@ onMounted(async () => {
     penaltySetting.value = settings.cross_penalty ?? 3;
   }
 
-  let query = supabase.from('vocabularies').select('*').eq('version', route.query.version).eq('unit', route.query.unit);
-  if (route.query.volume && route.query.volume !== 'undefined') query = query.eq('volume', route.query.volume);
+  let query = supabase.from('vocabularies').select('*').eq('version', route.query.version).in('unit', resolveVocabularyUnits(route.query.unit));
+  if (route.query.volume && route.query.volume !== 'undefined') query = query.in('volume', resolveVocabularyVolumes(route.query.volume));
   
   const { data } = await query;
   if (data && data.length >= 5) {
@@ -326,17 +328,16 @@ const endGame = async (isWin = false) => {
     if (unlockedThemeName) alert(`🎉 解鎖專屬風格：【${unlockedThemeName}】`);
 
     try {
-      const { data: set } = await supabase.from('system_settings').select('tarot_unlock_count, tarot_unlock_score').eq('id', 1).single();
-      const uCount = set?.tarot_unlock_count || 10;
-      const uScore = set?.tarot_unlock_score || 0;
+      const { data: set } = await supabase.from('system_settings').select('*').eq('id', 1).single();
+      const { count: uCount, score: uScore } = resolveTarotGradeRule(set || {}, studentCookie.value.class);
 
       const { count: totalPlays } = await supabase.from('game_records')
         .select('*', { count: 'exact', head: true }).eq('student_id', studentCookie.value.id).eq('unit_played', route.query.unit).gte('score', uScore);
 
       if (totalPlays > 0 && totalPlays % uCount === 0) {
         const unlockedIndex = Math.floor(totalPlays / uCount) - 1;
-        let wordQuery = supabase.from('vocabularies').select('en_us').eq('version', route.query.version).eq('unit', route.query.unit).order('id', { ascending: true });
-        if (route.query.volume && route.query.volume !== 'undefined') wordQuery = wordQuery.eq('volume', route.query.volume);
+        let wordQuery = supabase.from('vocabularies').select('en_us').eq('version', route.query.version).in('unit', resolveVocabularyUnits(route.query.unit)).order('id', { ascending: true });
+        if (route.query.volume && route.query.volume !== 'undefined') wordQuery = wordQuery.in('volume', resolveVocabularyVolumes(route.query.volume));
         const { data: words } = await wordQuery;
         if (words && words[unlockedIndex]) {
           const targetWord = words[unlockedIndex].en_us.replace(/[?()!]/g, '').trim();

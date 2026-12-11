@@ -1,11 +1,15 @@
 <script setup>
 import { ref, onMounted, computed, onUnmounted } from 'vue';
+import { getGameActivityName } from '~/lib/student-activity-labels';
+import { regularClassPermissions, schoolClassNames, specialClassPermissionIds } from '~/lib/admin-class-permissions';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
 
 const isLoading = ref(true);
 const lastRefreshTime = ref('');
+const errorMessage = ref('');
+const specialClasses = ref([]);
 let autoRefreshTimer = null;
 
 // 權限判斷
@@ -13,21 +17,32 @@ const authCookie = useCookie('teacher_auth');
 const isAdminCookie = useCookie('isAdmin');
 const allowedClasses = Array.isArray(authCookie.value?.classes) ? authCookie.value.classes : [];
 const isSuperAdmin = computed(() => isAdminCookie.value === true || isAdminCookie.value === 'superadmin' || allowedClasses.includes('ALL'));
+const allowedRegularClasses = computed(() => regularClassPermissions(allowedClasses));
+const allowedSpecialClassIds = computed(() => specialClassPermissionIds(allowedClasses));
 
-const displayClasses = computed(() => {
+const regularClasses = computed(() => {
   if (isSuperAdmin.value) {
-    const list = ['000']; 
-    for (let grade of [7, 8, 9]) { 
-      for (let i = 1; i <= 14; i++) { list.push(`${grade}${String(i).padStart(2, '0')}`); } 
-    } 
-    list.push('999'); 
-    return list;
+    return schoolClassNames();
   }
-  return [...allowedClasses].sort();
+  return [...allowedRegularClasses.value].sort();
 });
+
+const displayClasses = computed(() => [
+  ...regularClasses.value.map(name => ({ value: name, label: `${name} 班`, type: 'regular' })),
+  ...specialClasses.value.map(group => ({
+    value: `special:${group.id}`,
+    label: `📚 ${group.name}（特殊班級）`,
+    type: 'special'
+  }))
+]);
 
 const selectedClass = ref('ALL');
 const activityData = ref({}); 
+const selectedSpecialClass = computed(() => {
+  if (!selectedClass.value.startsWith('special:')) return null;
+  const id = selectedClass.value.slice('special:'.length);
+  return specialClasses.value.find(group => group.id === id) || null;
+});
 
 const timeAgo = (dateStr) => {
   if (!dateStr) return '';
@@ -37,21 +52,73 @@ const timeAgo = (dateStr) => {
   return `${Math.floor(diffSec / 3600)} 小時前`;
 };
 
+const loadSpecialClasses = async () => {
+  const { data, error } = await supabase.from('special_classes')
+    .select('id, grade, name').order('grade').order('name');
+  if (error) {
+    specialClasses.value = [];
+    if (!['42P01', 'PGRST205'].includes(error.code)) errorMessage.value = `特殊班級讀取失敗：${error.message}`;
+    return;
+  }
+  specialClasses.value = isSuperAdmin.value
+    ? (data || [])
+    : (data || []).filter(group => allowedSpecialClassIds.value.includes(group.id));
+  if (selectedClass.value.startsWith('special:') && !selectedSpecialClass.value) selectedClass.value = 'ALL';
+};
+
 const fetchActivity = async () => {
   isLoading.value = true;
+  errorMessage.value = '';
+  const specialClass = selectedSpecialClass.value;
+  let specialMemberIds = null;
+
+  if (specialClass) {
+    const { data: memberships, error: memberError } = await supabase.from('special_class_members')
+      .select('student_id').eq('special_class_id', specialClass.id);
+    if (memberError) {
+      errorMessage.value = `特殊班級名單讀取失敗：${memberError.message}`;
+      activityData.value = {};
+      isLoading.value = false;
+      return;
+    }
+    specialMemberIds = (memberships || []).map(item => item.student_id);
+    if (!specialMemberIds.length) {
+      activityData.value = {};
+      lastRefreshTime.value = new Date().toLocaleTimeString('zh-TW');
+      isLoading.value = false;
+      return;
+    }
+  }
   
   // 1. 抓取學生名單
-  let query = supabase.from('students').select('student_id, real_name, seat_number, class_name');
-  if (selectedClass.value !== 'ALL') {
+  let query = supabase.from('students').select('id, student_id, real_name, seat_number, class_name');
+  if (specialMemberIds) {
+    query = query.in('id', specialMemberIds);
+  } else if (selectedClass.value !== 'ALL') {
     query = query.eq('class_name', selectedClass.value);
-  } else if (!isSuperAdmin.value && allowedClasses.length > 0) {
-    query = query.in('class_name', allowedClasses);
   }
-  const { data: students } = await query.order('class_name', { ascending: true }).order('seat_number', { ascending: true });
+  const { data: students, error: studentError } = await query.order('class_name', { ascending: true }).order('seat_number', { ascending: true });
   
-  if (!students) {
+  if (studentError || !students) {
+    errorMessage.value = `學生名單讀取失敗：${studentError?.message || '無法取得資料'}`;
+    activityData.value = {};
     isLoading.value = false;
     return;
+  }
+
+  let visibleStudents = students;
+  if (!isSuperAdmin.value && !specialClass) {
+    if (selectedClass.value === 'ALL') {
+      const memberIds = new Set();
+      for (const specialId of allowedSpecialClassIds.value) {
+        const { data: memberships } = await supabase.from('special_class_members')
+          .select('student_id').eq('special_class_id', specialId);
+        for (const membership of memberships || []) memberIds.add(membership.student_id);
+      }
+      visibleStudents = students.filter(student => allowedRegularClasses.value.includes(student.class_name) || memberIds.has(student.id));
+    } else if (!allowedRegularClasses.value.includes(selectedClass.value)) {
+      visibleStudents = [];
+    }
   }
 
   // 2. 抓取今天的登入與遊戲紀錄
@@ -71,8 +138,9 @@ const fetchActivity = async () => {
 
   // 3. 整理與分類資料
   const grouped = {};
-  students.forEach(stu => {
-    if (!grouped[stu.class_name]) grouped[stu.class_name] = [];
+  visibleStudents.forEach(stu => {
+    const groupName = specialClass ? `${specialClass.name}（特殊班級）` : `${stu.class_name} 班`;
+    if (!grouped[groupName]) grouped[groupName] = [];
 
     const stuIdStr = String(stu.student_id);
     
@@ -89,16 +157,16 @@ const fetchActivity = async () => {
     const myGames = games?.filter(g => String(g.student_id) === stuIdStr) || [];
     const latestGame = myGames.length > 0 ? myGames[0] : null;
 
-    grouped[stu.class_name].push({
+    grouped[groupName].push({
       ...stu,
       isOnline,
-      latestGameType: latestGame ? latestGame.game_type : '無紀錄',
+      latestGameType: getGameActivityName(latestGame?.game_type),
       latestGameTime: latestGame ? latestGame.played_at : null
     });
   });
 
   activityData.value = grouped;
-  lastRefreshTime.value = new Date().toLocaleTimeString();
+  lastRefreshTime.value = new Date().toLocaleTimeString('zh-TW');
   isLoading.value = false;
 };
 
@@ -131,11 +199,12 @@ const forceLogoutAll = async () => {
   }
 };
 
-onMounted(() => {
-  if (displayClasses.value.length > 0 && !isSuperAdmin.value) {
-    selectedClass.value = displayClasses.value[0];
+onMounted(async () => {
+  await loadSpecialClasses();
+  if (regularClasses.value.length > 0 && !isSuperAdmin.value) {
+    selectedClass.value = regularClasses.value[0];
   }
-  fetchActivity();
+  await fetchActivity();
   // 自動每 30 秒更新一次
   autoRefreshTimer = setInterval(fetchActivity, 30000);
 });
@@ -149,14 +218,14 @@ onUnmounted(() => {
   <div class="activity-container">
     <div class="header">
       <div class="title-area">
-        <h1>📡 學生即時動態</h1>
+        <div><h1>📡🛡️ 學生動態與專注監控</h1><p>即時查看活動，或啟動班級專注監控場次。</p></div>
         <NuxtLink to="/admin" class="retro-btn btn-back">⬅ 返回</NuxtLink>
       </div>
       
       <div class="controls">
         <select v-model="selectedClass" @change="fetchActivity" class="retro-input">
           <option value="ALL">顯示全部授權班級</option>
-          <option v-for="cls in displayClasses" :key="cls" :value="cls">{{ cls }} 班</option>
+          <option v-for="cls in displayClasses" :key="cls.value" :value="cls.value">{{ cls.label }}</option>
         </select>
         
         <div class="action-buttons">
@@ -170,15 +239,21 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+
+    <nav class="monitor-tabs" aria-label="學生監控功能">
+      <span class="active">📡 學生即時動態</span>
+      <NuxtLink to="/admin/focus-monitor">🛡️ 班級專注監控</NuxtLink>
+    </nav>
     
     <p class="refresh-note">最後更新時間：{{ lastRefreshTime }} (系統每 30 秒自動更新)</p>
+    <p v-if="errorMessage" class="error-msg" role="alert">⚠️ {{ errorMessage }}</p>
 
     <div v-if="Object.keys(activityData).length === 0 && !isLoading" class="empty-msg">
       目前沒有學生資料
     </div>
 
     <div v-for="(students, className) in activityData" :key="className" class="class-section">
-      <h2 class="class-title">🏫 {{ className }} 班</h2>
+      <h2 class="class-title">{{ selectedSpecialClass ? '📚' : '🏫' }} {{ className }}</h2>
       
       <div class="students-grid">
         <div v-for="stu in students" :key="stu.student_id" 
@@ -190,6 +265,7 @@ onUnmounted(() => {
             <span class="stu-name">{{ stu.real_name }}</span>
             <div class="status-indicator" :class="{ 'online': stu.isOnline }" :title="stu.isOnline ? '上線中' : '離線'"></div>
           </div>
+          <div v-if="selectedSpecialClass" class="original-class">原班：{{ stu.class_name }} 班</div>
           
           <div class="card-body">
             <div class="activity-text">
@@ -213,12 +289,17 @@ onUnmounted(() => {
 .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px dashed #ccc; padding-bottom: 15px; margin-bottom: 10px; flex-wrap: wrap; gap: 15px;}
 .title-area { display: flex; align-items: center; gap: 15px; }
 .title-area h1 { margin: 0; color: #1565c0; font-weight: 900; }
+.title-area p { margin: 4px 0 0; color: #64748b; font-weight: 700; }
+.monitor-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 18px; padding: 7px; border-radius: 11px; background: #e2e8f0; }
+.monitor-tabs a,.monitor-tabs span { padding: 11px; border-radius: 8px; color: #334155; text-align: center; text-decoration: none; font-weight: 900; }
+.monitor-tabs .active { background: #43a047; color: white; box-shadow: 0 3px 0 #2e7d32; }
 
 .controls { display: flex; gap: 15px; align-items: center; flex-wrap: wrap; }
 .action-buttons { display: flex; gap: 10px; }
 
 .refresh-note { text-align: right; color: #757575; font-size: 0.9rem; font-weight: bold; margin-bottom: 20px;}
 .empty-msg { text-align: center; color: #999; font-size: 1.2rem; margin-top: 50px; font-weight: bold; }
+.error-msg { padding: 12px; border: 2px solid #ef5350; border-radius: 8px; background: #ffebee; color: #b71c1c; font-weight: 800; }
 
 .class-section { margin-bottom: 40px; background: #f8f9fa; padding: 20px; border-radius: 12px; border: 2px solid #e0e0e0;}
 .class-title { margin-top: 0; color: #2e7d32; font-size: 1.5rem; border-bottom: 2px solid #c8e6c9; padding-bottom: 10px; margin-bottom: 20px;}
@@ -232,6 +313,7 @@ onUnmounted(() => {
 .seat-badge { background: #333; color: white; font-weight: bold; padding: 2px 8px; border-radius: 6px; font-size: 0.9rem; }
 .student-card.is-online .seat-badge { background: #2e7d32; }
 .stu-name { font-weight: 900; font-size: 1.1rem; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.original-class { color: #5d4037; font-size: .82rem; font-weight: 800; }
 
 .status-indicator { width: 12px; height: 12px; border-radius: 50%; background: #bdbdbd; box-shadow: inset 0 2px 4px rgba(0,0,0,0.2); }
 .status-indicator.online { background: #00e676; box-shadow: 0 0 8px #00e676, inset 0 2px 4px rgba(0,0,0,0.2); animation: pulse 2s infinite; }

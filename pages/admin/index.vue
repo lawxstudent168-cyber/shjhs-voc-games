@@ -3,6 +3,14 @@ import { ref, onMounted, computed } from 'vue';
 import AdminGeneralSettings from '~/components/admin/AdminGeneralSettings.vue';
 import AdminGameSettings from '~/components/admin/AdminGameSettings.vue';
 import AdminThemeSettings from '~/components/admin/AdminThemeSettings.vue';
+import { initializeGradeAccessSettings } from '~/lib/grade-access-settings';
+import {
+  adminFeatureGroups,
+  adminFeatureLinks,
+  adminHubFeatureIds,
+  defaultTeacherFeatureIds,
+  normalizeTeacherFeatureIds
+} from '~/lib/admin-feature-permissions';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
@@ -19,10 +27,38 @@ const isSuperAdmin = computed(() => {
          (authCookie.value && authCookie.value.classes && authCookie.value.classes.includes('ALL'));
 });
 
+const teacherFeatures = computed(() => normalizeTeacherFeatureIds(
+  authCookie.value?.features,
+  defaultTeacherFeatureIds
+));
+const canUseFeature = (featureId) => isSuperAdmin.value || teacherFeatures.value.includes(featureId);
+const navigationGroups = computed(() => [
+  ...adminFeatureGroups.map(group => ({
+    id: group.id,
+    title: group.label,
+    links: [
+      ...(group.hub && adminHubFeatureIds(group).some(canUseFeature)
+        ? [['hub', group.hub.path, group.hub.label]] : []),
+      ...group.features.filter(feature => canUseFeature(feature.id)
+        && !(group.hub && adminHubFeatureIds(group).includes(feature.id)))
+      .flatMap(adminFeatureLinks)
+      .map(link => [link.id, link.path, link.label])]
+  })),
+  {
+    id: 'system', title: '⚙️ 系統管理',
+    links: isSuperAdmin.value ? [
+      ['super', '/admin/teacher-features', '教師後台功能開放設定'],
+      ['super', '/admin/teachers', '教師帳號與班級權限管理'],
+      ['super', '/admin/law-exam', '管理員設定']
+    ] : []
+  }
+].filter(group => group.links.length || (group.id === 'system' && isSuperAdmin.value)));
+
 // 系統預設設定
 const config = ref({
   system_name: '單字領域展開', announcement: '', school_name: '新化國中', school_phone: '065902269',
   auto_logout_minutes: 10, anti_cheat_enabled: true, anti_cheat_cooldown: 5,
+  stairs_quiz_min_seconds: 30, stairs_quiz_max_seconds: 40, stairs_wrong_pause_seconds: 3,
   stroke_limit_window: 1, stroke_limit_count: 1, stroke_cooldown: 3,
   match_game_time_limit: 60, match_penalty: 2, move_game_time_limit: 20, move_penalty: 2,
   choice_game_time_limit: 20, choice_penalty: 2, fill_game_time_limit: 20, fill_penalty: 2,
@@ -32,6 +68,7 @@ const config = ref({
   match_base_score_per_pair: 10, match_bonus_tier1_time: 10, match_bonus_tier1_score: 20,
   match_bonus_tier2_time: 15, match_bonus_tier2_score: 15, match_bonus_tier3_time: 20, match_bonus_tier3_score: 10,
   theme_mode: 'always_on', theme_favorites: [], theme_task_version: '翰林', theme_task_volume: 'B1', theme_task_unit: 'U1', theme_task_count: 10, theme_task_score: 70,
+  grade_access_settings: {},
   bgm_mode: 'always_off', school_days: [1,2,3,4,5], school_start_time: '07:30', school_end_time: '16:00',
   bgm_task_version: '翰林', bgm_task_volume: 'B1', bgm_task_unit: 'U1', bgm_task_count: 10, bgm_task_score: 70,
   speak_max_score: 10, speak_retry_penalty: 3, speak_skip_penalty: 3,
@@ -81,12 +118,21 @@ onMounted(async () => {
         if (data[key] !== undefined && data[key] !== null) config.value[key] = data[key];
       });
     }
+    config.value.grade_access_settings = initializeGradeAccessSettings(config.value);
   }
   isLoading.value = false;
 });
 
 const saveSettings = async () => {
   if (!isSuperAdmin.value) return;
+  const min = Number(config.value.stairs_quiz_min_seconds);
+  const max = Number(config.value.stairs_quiz_max_seconds);
+  const pause = Number(config.value.stairs_wrong_pause_seconds);
+  if (!Number.isInteger(min) || !Number.isInteger(max) || min < 5 || max > 180 || min > max ||
+      !Number.isInteger(pause) || pause < 0 || pause > 30) {
+    alert('下樓梯設定請輸入 5～180 秒的出題範圍（最短不可大於最長），答錯暫停為 0～30 秒。');
+    return;
+  }
   const { error } = await supabase.from('system_settings').update(config.value).eq('id', 1);
   if (error) alert('更新失敗：' + error.message); else alert('✅ 系統設定更新成功！');
 };
@@ -201,73 +247,17 @@ const clearGhostRooms = async () => {
     </div>
     
     <div class="actions">
-      <NuxtLink to="/admin/verb-mastery" class="retro-btn action-btn" style="background-color: #fff3e0; border-color: #e65100; color: #d35400;">
-        📊 動詞變化精熟度分析
-      </NuxtLink>
-      <NuxtLink to="/admin/records" class="retro-btn record-btn">🏆 紀錄報表</NuxtLink>
-      <NuxtLink to="/admin/stats" class="retro-btn stats-btn">📈 對錯分析</NuxtLink>
-      <NuxtLink to="/admin/leaderboard" class="retro-btn test-btn">🏅 英雄榜</NuxtLink>
-      <NuxtLink to="/admin/logs" class="retro-btn log-btn">🕒 登入紀錄</NuxtLink>
-      <NuxtLink to="/admin/student-logs" class="retro-btn test-btn">👣 學生足跡</NuxtLink>
-      <NuxtLink to="/admin/live-activity" class="retro-btn" style="background: #4caf50; color: white; border-color: #2e7d32; box-shadow: 0 4px 0 #2e7d32;">📡 學生即時動態</NuxtLink>
-      
-      <NuxtLink to="/admin/grammar-stats" class="retro-btn nav-btn" style="background: #e65100; border-color: #e65100;">🎡 學生文法答題分析</NuxtLink>
-      <NuxtLink to="/admin/exam-stats" class="retro-btn nav-btn" style="background: #00bcd4; border-color: #00838f;">📈 會考單題數據分析</NuxtLink>
-      <NuxtLink to="/admin/exam-stats2" class="retro-btn nav-btn" style="background: #00bcd4; border-color: #00838f;">📈 會考題組數據分析</NuxtLink>
-      
-      <template v-if="isSuperAdmin">
-        
-        <div class="admin-nav-bar retro-element">
-          <h3 style="margin-top: 0; color: #0277bd;">🚀 進階管理專區入口</h3>
-          
-          <div class="nav-buttons">
-            <NuxtLink to="/admin/manage-verbs" class="retro-btn nav-btn" style="background: #00838f; border-color: #00838f;">🌀 不規則動詞管理</NuxtLink>
-            <NuxtLink to="/admin/speakno3-manager" class="retro-btn nav-btn" style="background: #e91e63; border-color: #c2185b;">🎤 口說學霸3(歌單管理)</NuxtLink>
-            <NuxtLink to="/admin/access" class="retro-btn nav-btn" style="background: #d32f2f; border-color: #e57373;">🛑 遊戲權限與時間管理</NuxtLink>
-            <NuxtLink to="/admin/tarot-manager" class="retro-btn nav-btn" style="background: #673ab7; border-color: #9fa8da;">🔮 塔羅牌手動發放</NuxtLink>
-            <NuxtLink to="/admin/speakno2-manager" class="retro-btn nav-btn" style="background: #2e7d32; border-color: #a5d6a7;">📖 口說學霸2(文章管理)</NuxtLink>
-            
-            <button @click="clearGhostRooms" class="retro-btn nav-btn" style="background: #607d8b; border-color: #455a64; color: white;" :disabled="isLoading">
-              {{ isLoading ? '🧹 清理中...' : '🧹 一鍵清除對戰幽靈房間' }}
-            </button>
-            
-            <button @click="executeGradeUpgrade" class="retro-btn nav-btn" style="background: #3f51b5; border-color: #303f9f; color: white;" :disabled="isLoading">
-              {{ isLoading ? '處理中...' : '🚀 全校一鍵升年級' }}
-            </button>
-
-            <button @click="executeGradeUndo" class="retro-btn nav-btn" style="background: #f44336; border-color: #d32f2f; color: white;" :disabled="isLoading">
-              {{ isLoading ? '還原中...' : '🔄 復原 (時光倒流)' }}
-            </button>
-          </div>
+      <section v-for="group in navigationGroups" :key="group.id" class="nav-group retro-element" :data-section="group.id">
+        <h2>{{ group.title }}</h2>
+        <div class="nav-buttons">
+          <NuxtLink v-for="([id, path, label]) in group.links" :key="path" :to="path" class="retro-btn nav-btn">{{ label }}</NuxtLink>
+          <template v-if="group.title.includes('系統管理') && isSuperAdmin">
+            <button class="retro-btn nav-btn" @click="clearGhostRooms" :disabled="isLoading">🧹 清除對戰幽靈房間</button>
+            <button class="retro-btn nav-btn" @click="executeGradeUpgrade" :disabled="isLoading">🚀 全校一鍵升年級</button>
+            <button class="retro-btn nav-btn" @click="executeGradeUndo" :disabled="isLoading">🔄 復原升年級</button>
+          </template>
         </div>
-
-        <NuxtLink to="/admin/manage-grammar" class="retro-btn nav-btn" style="background: #e65100; border-color: #e65100;">🎡 文法題庫管理</NuxtLink>
-        <NuxtLink to="/admin/students" class="retro-btn student-btn" style="grid-column: span 2;">🧑‍🎓 學生名單管理</NuxtLink>
-        <NuxtLink to="/admin/teacher-logs" class="retro-btn" style="background: #e91e63; color: white; border-color: #c2185b; box-shadow: 0 4px 0 #c2185b;">🕵️ 教師足跡追蹤</NuxtLink>
-        <NuxtLink to="/admin/teachers" class="retro-btn teacher-btn" style="grid-column: span 2; background: #9c27b0; color: white;">👨‍🏫 教師權限管理</NuxtLink>
-        <NuxtLink to="/admin/vocabularies" class="retro-btn vocab-btn">📝 編輯單字庫</NuxtLink>
-        <NuxtLink to="/admin/categories" class="retro-btn nav-btn" style="background: #ff9800; border-color: #ffb74d;">🗂️ 前台排版管理</NuxtLink>
-        <NuxtLink to="/admin/manage-announcements" class="retro-btn nav-btn" style="background: #03a9f4; border-color: #0288d1;">📢 公佈欄管理</NuxtLink>
-        <NuxtLink to="/admin/import-exam" class="retro-btn nav-btn" style="background: #e91e63; border-color: #7b1fa2;">📥 會考題庫匯入</NuxtLink>
-        <NuxtLink to="/admin/manage-exam" class="retro-btn nav-btn" style="background: #9c27b0; border-color: #6a1b9a;">✏️ 會考單題題庫管理</NuxtLink>
-        <NuxtLink to="/admin/manage-exam2" class="retro-btn nav-btn" style="background: #5e35b1; border-color: #4527a0;">📖 會考題組題庫管理</NuxtLink>
-
-        <NuxtLink to="/admin/tenchi-manager" class="retro-btn test-btn" style="grid-column: span 2;">
-          <div class="card-icon" style="font-size: 1.5rem; margin-right: 10px;">🐎</div>
-          <div style="display: flex; flex-direction: column; align-items: flex-start;">
-            <h2 style="margin: 0; font-size: 1.1rem;">吞食天地兵法庫</h2>
-            <p style="margin: 0; font-size: 0.8rem; font-weight: normal;">手動解鎖學生的陣型與策略</p>
-          </div>
-        </NuxtLink>
-
-        <NuxtLink to="/admin/law-exam"  class="retro-btn test-btn" style="grid-column: span 2;">
-          <div class="ml-4">
-            <h3 class="font-bold text-gray-800">管理員設定</h3>
-            <p class="text-xs text-gray-500">調整系統進階參數與安全性配置</p>
-          </div>
-        </NuxtLink>
-        
-      </template>
+      </section>
     </div>
 
     <div class="admin-panel retro-element" style="margin-top: 20px;" v-if="isSuperAdmin">
@@ -287,11 +277,20 @@ const clearGhostRooms = async () => {
 </template>
 
 <style scoped>
-.admin-nav-bar { background: #e3f2fd; border: 2px solid #90caf9; border-radius: 8px; padding: 20px; margin-bottom: 25px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); grid-column: span 2;}
-.nav-buttons { display: flex; gap: 15px; flex-wrap: wrap; }
-.nav-btn { text-decoration: none; font-size: 1.15rem; padding: 12px 25px; color: white; display: inline-block; box-shadow: 0 4px 0 rgba(0,0,0,0.5); transition: 0.1s; }
-.nav-btn:hover { filter: brightness(1.1); }
-.nav-btn:active { transform: translateY(4px); box-shadow: none; }
+.nav-group { background:var(--box-bg); border:var(--box-border-width) solid var(--border-color); border-radius:var(--radius-box); padding:20px; box-shadow:var(--shadow-box); }
+.nav-group[data-section='exams'] { background:var(--info-bg); }
+.nav-group[data-section='vocabulary'] { background:var(--success-bg); }
+.nav-group[data-section='games'] { background:var(--tab-bg); }
+.nav-group[data-section='system'] { background:var(--box-bg); }
+.nav-group h2 { margin:0 0 14px; font-size:1.2rem; color:var(--text-main); }
+.nav-buttons { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.nav-group .nav-btn { min-height:52px; text-decoration:none; font-size:1rem; padding:10px 16px; background:var(--btn-primary-bg); color:var(--btn-primary-text); border:var(--border-width) solid var(--border-color); border-radius:var(--radius-element); box-shadow:var(--shadow-btn); transition:transform .15s,filter .15s,box-shadow .15s; }
+.nav-group .nav-btn:nth-child(3n+2) { background:var(--btn-secondary-bg); color:var(--btn-secondary-text); }
+.nav-group .nav-btn:nth-child(3n) { background:var(--tab-active-bg); color:var(--tab-active-text); }
+.nav-group .nav-btn:hover { filter:brightness(1.08); transform:translateY(-2px); }
+.nav-group .nav-btn:focus-visible { outline:3px solid var(--border-color); outline-offset:2px; }
+.nav-group[data-section='system'] button:last-child { background:var(--btn-danger-bg); color:var(--danger-color); }
+.nav-group .nav-btn:active { transform:var(--transform-active); box-shadow:var(--shadow-btn-active); }
 
 .admin-container { min-height: 100vh; padding: 30px 20px; display: flex; flex-direction: column; align-items: center; }
 .header { text-align: center; margin-bottom: 30px; } .header h1 { font-size: 2.5rem; color: var(--text-main); margin: 0; font-weight: 900; }
@@ -303,7 +302,7 @@ const clearGhostRooms = async () => {
 .retro-btn { display: flex; justify-content: center; align-items: center; padding: 15px 25px; color: var(--text-main); text-decoration: none; font-size: 1.1rem; font-weight: 900; border: var(--border-width) solid var(--border-color); border-radius: var(--radius-element); box-shadow: var(--shadow-btn); cursor: pointer; transition: all 0.15s; text-align: center;}
 .retro-btn:active:not(:disabled) { transform: var(--transform-active); box-shadow: var(--shadow-btn-active); }
 
-.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; width: 100%; max-width: 700px; margin-bottom: 20px;}
+.actions { display: grid; grid-template-columns: 1fr; gap: 18px; width: 100%; max-width: 900px; margin-bottom: 20px;}
 .record-btn { background-color: var(--btn-secondary-bg); color: var(--btn-secondary-text); } 
 .stats-btn { background-color: var(--info-bg); color: var(--text-main); }
 .student-btn { background-color: var(--btn-primary-bg); color: var(--btn-primary-text); } 
@@ -316,7 +315,6 @@ const clearGhostRooms = async () => {
 .exit-btn { background-color: var(--tab-bg); color: var(--text-main); width: 100%; max-width: 700px; margin-bottom: 50px; margin-top: 10px;}
 
 @media (max-width: 600px) { 
-  .actions { grid-template-columns: 1fr; } 
-  .retro-btn, .admin-nav-bar { grid-column: span 1 !important; }
+  .nav-buttons { grid-template-columns: 1fr; }
 }
 </style>

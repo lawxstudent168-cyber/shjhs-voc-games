@@ -1,4 +1,6 @@
 <script setup>
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 
 useHead({
@@ -56,7 +58,7 @@ const speakWord = (text) => {
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
     utterance.rate = 0.9;
-    window.speechSynthesis.speak(utterance);
+    window.speechSynthesis.speak(prepareEnglishUtterance(utterance));
   }
 };
 
@@ -73,7 +75,7 @@ onMounted(async () => {
 
     const { version, volume, unit } = route.query;
     if (version && volume && unit) {
-      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).eq('volume', volume).eq('unit', unit);
+      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
       // 確保單字量至少有 9 個
       if (data && data.length >= 9) {
           allWords.value = data.filter(v => v.en_us && v.en_us.trim().length > 0);

@@ -1,4 +1,6 @@
 <script setup>
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
@@ -33,8 +35,8 @@ onMounted(async () => {
     .from('vocabularies')
     .select('*')
     .eq('version', version)
-    .eq('volume', volume)
-    .eq('unit', unit)
+    .in('volume', resolveVocabularyVolumes(volume))
+    .in('unit', resolveVocabularyUnits(unit))
     .order('id', { ascending: true });
 
   if (data && data.length > 0) {
@@ -63,7 +65,7 @@ const speakText = (text, lang) => {
     
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = lang;
-    utterance.rate = lang === 'en-US' ? 0.85 : 1.0; 
+    utterance.rate = lang === 'en-US' ? 0.85 : 1.0;
     
     // 防卡死計時器
     const timeout = setTimeout(() => {
@@ -79,7 +81,7 @@ const speakText = (text, lang) => {
          resolve();
     };
     
-    window.speechSynthesis.speak(utterance);
+    window.speechSynthesis.speak(prepareEnglishUtterance(utterance));
   });
 };
 

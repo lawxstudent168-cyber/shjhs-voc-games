@@ -1,4 +1,6 @@
 <script setup>
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, nextTick } from 'vue';
 
 const supabase = useSupabaseClient();
@@ -47,7 +49,7 @@ const playAudio = (text) => {
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'en-US';
   utterance.rate = 0.85; 
-  window.speechSynthesis.speak(utterance);
+  window.speechSynthesis.speak(prepareEnglishUtterance(utterance));
 };
 
 const initTesseract = async () => {
@@ -95,7 +97,7 @@ onMounted(async () => {
   const { version, volume, unit } = route.query;
   if (version && volume && unit) {
     const { data: vocabs } = await supabase.from('vocabularies')
-      .select('*').eq('version', version).eq('volume', volume).eq('unit', unit);
+      .select('*').eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
       
     if (vocabs && vocabs.length > 0) {
       words.value = vocabs.filter(v => v.en_us && v.en_us.trim().length > 1); 

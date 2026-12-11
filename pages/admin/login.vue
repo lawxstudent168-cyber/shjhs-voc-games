@@ -1,5 +1,7 @@
 <script setup>
 import { ref } from 'vue';
+import { defaultTeacherFeatureIds, migrateLegacyTeacherFeatureIds } from '~/lib/admin-feature-permissions';
+import { adminDailyPassword } from '~/lib/admin-daily-password';
 
 const supabase = useSupabaseClient();
 const password = ref('');
@@ -20,12 +22,8 @@ const handleLogin = async () => {
   errorMsg.value = '';
 
   try {
-    // 🌟 1. 動態密碼產生器 (YYMMDD) - 給「網站管理員」使用
-    const today = new Date();
-    const yy = String(today.getFullYear()).slice(-2); 
-    const mm = String(today.getMonth() + 1).padStart(2, '0'); 
-    const dd = String(today.getDate()).padStart(2, '0'); 
-    const adminPassword = yy + mm + dd;
+    // 網站管理員動態密碼：台灣日期 YYMMDD 加固定字尾。
+    const adminPassword = adminDailyPassword();
 
     if (password.value === adminPassword) {
       isAdmin.value = 'superadmin'; 
@@ -54,11 +52,24 @@ const handleLogin = async () => {
       .single();
 
     if (teacher) {
+      const { data: featureSettings, error: featureSettingsError } = await supabase
+        .from('teacher_admin_feature_settings')
+        .select('allowed_features')
+        .eq('id', 1)
+        .maybeSingle();
+
+      if (featureSettingsError) {
+        console.warn('讀取教師後台功能權限失敗，暫時使用既有預設權限：', featureSettingsError.message);
+      }
+
       isAdmin.value = 'teacher'; 
       authCookie.value = {
         name: teacher.teacher_name,
         classes: teacher.allowed_classes, // 將陣列寫入 Cookie (例如 ['704', '901', '907'])
-        role: 'teacher'
+        role: 'teacher',
+        features: featureSettings
+          ? migrateLegacyTeacherFeatureIds(featureSettings.allowed_features, [])
+          : [...defaultTeacherFeatureIds]
       };
       alert(`身分驗證：${teacher.teacher_name}！\n正在進入報表系統...`);
       await navigateTo('/admin'); 

@@ -1,4 +1,6 @@
 <script setup>
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 
 useHead({
@@ -78,7 +80,7 @@ const getCardImage = (word) => {
     const version = route.query.version;
     let setNum = '';
 
-    if (version === '康軒') {
+    if (vocabularyPublisher(version) === '康軒') {
         setNum = config.value.card_set_kangxuan || '1k';
         if (setNum === 'random') {
             const kSets = ['1k', '2k', '3k'];
@@ -128,7 +130,7 @@ onMounted(async () => {
 
     const { version, volume, unit } = route.query;
     if (version && volume && unit) {
-      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).eq('volume', volume).eq('unit', unit);
+      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
       if (data && data.length >= 10) allWords.value = data.filter(v => v.en_us && v.en_us.replace(/[^a-zA-Z]/g, '').length > 0);
       else errorMsg.value = '⚠️ 該單元單字數量不足！';
     } else { errorMsg.value = '⚠️ 缺少單元參數！'; }

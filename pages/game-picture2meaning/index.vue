@@ -1,4 +1,7 @@
 <script setup>
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
+import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, computed, onUnmounted } from 'vue';
 
 useHead({
@@ -60,7 +63,7 @@ const speakWord = (text) => {
     const utterance = new SpeechSynthesisUtterance(text.replace(/[^a-zA-Z\s-]/g, ''));
     utterance.lang = 'en-US';
     utterance.rate = 0.9;
-    window.speechSynthesis.speak(utterance);
+    window.speechSynthesis.speak(prepareEnglishUtterance(utterance));
   }
 };
 
@@ -74,7 +77,7 @@ const getCardImage = (word) => {
     const version = route.query.version;
     let setNum = '';
 
-    if (version === '康軒') {
+    if (vocabularyPublisher(version) === '康軒') {
         setNum = config.value.card_set_kangxuan || '1k';
         if (setNum === 'random') {
             const kSets = ['1k', '2k', '3k', '4k'];
@@ -106,7 +109,7 @@ onMounted(async () => {
 
     const { version, volume, unit } = route.query;
     if (version && volume && unit) {
-      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).eq('volume', volume).eq('unit', unit);
+      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
       if (data && data.length >= 4) {
           allWords.value = data.filter(v => v.en_us && v.zh_tw);
       } else {

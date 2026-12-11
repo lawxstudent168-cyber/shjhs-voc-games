@@ -1,4 +1,5 @@
 <script setup>
+import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 
 useHead({
@@ -8,22 +9,19 @@ useHead({
 });
 
 const supabase = useSupabaseClient();
-const route = useRoute();
 const studentCookie = useCookie('currentStudent');
 
 const gameStatus = ref('setup'); // setup, playing, result, end
 const errorMsg = ref('');
 const gameStartTime = ref(0);
 const timeSpent = ref(0);
+const selectedGrade = ref(null);
+const isLoadingSentences = ref(false);
 let timer = null;
 
 // 計分系統
-const wordScoreTotal = ref(0);
-const sentenceScoreTotal = ref(0);
+const sentenceMaxScore = 100;
 const config = ref({ 
-    word_score: 10, 
-    word_penalty: 2, 
-    sentence_score: 100, 
     sentences_raw: '' 
 });
 
@@ -31,6 +29,23 @@ const config = ref({
 const sentences = ref([]);
 const currentIndex = ref(0);
 const currentSentence = computed(() => sentences.value[currentIndex.value]);
+const defaultSentences = {
+    7: [
+        { english: 'How are you today?', chinese: '你今天好嗎？' },
+        { english: 'I am a junior high school student.', chinese: '我是一名國中生。' },
+        { english: 'How old is he?', chinese: '他幾歲了？' }
+    ],
+    8: [
+        { english: 'Practice makes perfect.', chinese: '熟能生巧。' },
+        { english: 'Could you tell me how to get there?', chinese: '你可以告訴我怎麼去那裡嗎？' },
+        { english: 'I have been learning English for three years.', chinese: '我學英文已經三年了。' }
+    ],
+    9: [
+        { english: 'Learning from mistakes helps us grow.', chinese: '從錯誤中學習能幫助我們成長。' },
+        { english: 'We should take action to protect the environment.', chinese: '我們應該採取行動保護環境。' },
+        { english: 'The more we practice, the more confident we become.', chinese: '我們練習得越多，就會越有自信。' }
+    ]
+};
 
 // 語音辨識狀態
 let recognition = null;
@@ -62,7 +77,7 @@ const speakText = (text) => {
     const utterance = new SpeechSynthesisUtterance(text.replace(/[^a-zA-Z\s]/g, ''));
     utterance.lang = 'en-US';
     utterance.rate = 0.85; // 稍微放慢讓學生聽清楚
-    window.speechSynthesis.speak(utterance);
+    window.speechSynthesis.speak(prepareEnglishUtterance(utterance));
 };
 
 onMounted(async () => {
@@ -71,37 +86,60 @@ onMounted(async () => {
 
     const { data: settings } = await supabase.from('system_settings').select('*').eq('id', 1).single();
     if (settings) {
-        if (settings.speak_word_score !== undefined) config.value.word_score = settings.speak_word_score;
-        if (settings.speak_word_penalty !== undefined) config.value.word_penalty = settings.speak_word_penalty;
-        if (settings.speak_sentence_score !== undefined) config.value.sentence_score = settings.speak_sentence_score;
         if (settings.speak_sentences) config.value.sentences_raw = settings.speak_sentences;
     }
 
-    // 解析後台傳來的句子
-    const rawLines = config.value.sentences_raw.split('\n').filter(l => l.trim() !== '');
-    if (rawLines.length === 0) {
-        rawLines.push('How are you today?|你好嗎？'); // 預設防呆
-        rawLines.push('Practice makes perfect.|熟能生巧。');
-    }
+    initSpeechRecognition();
 
-    sentences.value = rawLines.map((line, id) => {
-        const parts = line.split('|');
-        const en = parts[0].trim();
-        const zh = parts[1] ? parts[1].trim() : '';
-        
+  } catch (e) { console.error(e); }
+});
+
+const buildSentences = items => items.map((item, id) => {
+        const en = String(item.english || '').trim();
+        const zh = String(item.chinese || '').trim();
         // 將英文句子拆成單字陣列 (保留標點符號供顯示，另存乾淨單字供比對)
         const words = en.split(' ').map(w => {
             const clean = w.replace(/[^a-zA-Z]/g, '').toLowerCase();
             return { original: w, clean: clean, status: 'pending' };
         });
 
-        return { id, en, zh, words, sentenceScoreEarned: 0, wordScoreEarned: 0 };
+        return {
+            id, en, zh, words, scoreEarned: 0, correctCount: 0,
+            wordCount: words.filter(word => word.clean).length,
+            missedWords: [], extraWords: [], completed: false, transcript: ''
+        };
+    }).filter(item => item.en);
+
+const legacySentenceItems = () => config.value.sentences_raw
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => {
+        const [english, ...translation] = line.split('|');
+        return { english, chinese: translation.join('|') };
     });
 
-    initSpeechRecognition();
+const selectGrade = async grade => {
+    selectedGrade.value = grade;
+    isLoadingSentences.value = true;
+    errorMsg.value = '';
+    const { data, error } = await supabase
+        .from('speakno1_sentences')
+        .select('id, english, chinese, sort_order')
+        .eq('grade', grade)
+        .order('sort_order', { ascending: true })
+        .order('id', { ascending: true });
 
-  } catch (e) { console.error(e); }
-});
+    let items = !error && data?.length ? data : legacySentenceItems();
+    const usedEnglish = new Set(items.map(item => String(item.english || '').trim().toLowerCase()));
+    if (items.length < 3) {
+        items = [...items, ...defaultSentences[grade].filter(item => !usedEnglish.has(item.english.toLowerCase()))];
+    }
+    items = items.slice(0, 3);
+    if (error) console.warn('年級句子題庫尚未建立，暫時使用原有句子：', error.message);
+    sentences.value = buildSentences(items);
+    isLoadingSentences.value = false;
+};
 
 const initSpeechRecognition = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -134,6 +172,7 @@ const initSpeechRecognition = () => {
             isRecording.value = false;
             if (transcript.value === '聽取中...' || transcript.value.trim() === '') {
                 transcript.value = '(未能聽取到聲音，請再試一次)';
+                isEvaluated.value = Boolean(currentSentence.value?.completed);
             } else {
                 evaluateSpeech();
             }
@@ -142,6 +181,7 @@ const initSpeechRecognition = () => {
     
     recognition.onerror = (event) => {
         isRecording.value = false;
+        isEvaluated.value = Boolean(currentSentence.value?.completed);
         if (event.error === 'not-allowed') {
             transcript.value = '⚠️ 麥克風權限被拒絕！請允許瀏覽器使用麥克風。';
         } else {
@@ -157,8 +197,6 @@ const toggleRecording = () => {
     } else {
         if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
         
-        // 重置當前題目的狀態
-        currentSentence.value.words.forEach(w => w.status = 'pending');
         isEvaluated.value = false;
         transcript.value = '';
         
@@ -172,7 +210,6 @@ const evaluateSpeech = () => {
     // 將辨識到的句子轉小寫並拆成陣列
     const spokenWords = transcript.value.toLowerCase().replace(/[^a-z0-9\s]/g, '').split(/\s+/);
     let correctCount = 0;
-    let earnedWordScore = 0;
 
     // 比對每個目標單字
     currentSentence.value.words.forEach(w => {
@@ -183,28 +220,26 @@ const evaluateSpeech = () => {
             w.status = 'correct';
             correctCount++;
             spokenWords.splice(idx, 1); // 消耗掉該單字，避免重複計分
-            earnedWordScore += config.value.word_score;
         } else {
             w.status = 'wrong';
-            earnedWordScore -= config.value.word_penalty;
         }
     });
 
-    // 防止單字總分扣到負的
-    earnedWordScore = Math.max(0, earnedWordScore);
-    
-    // 計算句子總分 (正確比例 * 滿分)
+    // 每句固定 100 分，每個目標單字平均分配分數。
     const validWordsLength = currentSentence.value.words.filter(w => w.clean.length > 0).length;
     const ratio = validWordsLength > 0 ? (correctCount / validWordsLength) : 0;
-    const earnedSentenceScore = Math.round(ratio * config.value.sentence_score);
+    const earnedSentenceScore = Math.round(ratio * sentenceMaxScore);
 
     // 寫入當前題目分數
-    currentSentence.value.wordScoreEarned = earnedWordScore;
-    currentSentence.value.sentenceScoreEarned = earnedSentenceScore;
-    
-    // 累加至全域總分
-    wordScoreTotal.value += earnedWordScore;
-    sentenceScoreTotal.value += earnedSentenceScore;
+    currentSentence.value.scoreEarned = earnedSentenceScore;
+    currentSentence.value.correctCount = correctCount;
+    currentSentence.value.wordCount = validWordsLength;
+    currentSentence.value.missedWords = currentSentence.value.words
+        .filter(word => word.clean && word.status === 'wrong')
+        .map(word => word.original);
+    currentSentence.value.extraWords = spokenWords.filter(Boolean);
+    currentSentence.value.completed = true;
+    currentSentence.value.transcript = transcript.value;
 
     isEvaluated.value = true;
     
@@ -214,10 +249,21 @@ const evaluateSpeech = () => {
 };
 
 const startGame = () => {
+    if (!selectedGrade.value || !sentences.value.length || isLoadingSentences.value) return;
     if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
-    wordScoreTotal.value = 0;
-    sentenceScoreTotal.value = 0;
+    timeSpent.value = 0;
+    sentences.value.forEach(sentence => {
+        sentence.scoreEarned = 0;
+        sentence.correctCount = 0;
+        sentence.missedWords = [];
+        sentence.extraWords = [];
+        sentence.completed = false;
+        sentence.transcript = '';
+        sentence.words.forEach(word => { word.status = 'pending'; });
+    });
     currentIndex.value = 0;
+    transcript.value = '';
+    isEvaluated.value = false;
     gameStartTime.value = Date.now();
     gameStatus.value = 'playing'; 
     
@@ -226,31 +272,58 @@ const startGame = () => {
     }, 1000);
 };
 
-const nextSentence = () => {
-    transcript.value = '';
-    isEvaluated.value = false;
-    if (currentIndex.value < sentences.value.length - 1) {
-        currentIndex.value++;
-    } else {
-        endGame();
-    }
+const selectSentence = index => {
+    if (isRecording.value || index === currentIndex.value) return;
+    currentIndex.value = index;
+    transcript.value = currentSentence.value.transcript || '';
+    isEvaluated.value = currentSentence.value.completed;
 };
 
-const totalCombinedScore = computed(() => wordScoreTotal.value + sentenceScoreTotal.value);
+const totalCombinedScore = computed(() => sentences.value.reduce((total, sentence) => total + sentence.scoreEarned, 0));
+const completedCount = computed(() => sentences.value.filter(sentence => sentence.completed).length);
+const allCompleted = computed(() => sentences.value.length === 3 && completedCount.value === 3);
 
 const endGame = async () => {
+    if (!allCompleted.value || gameStatus.value === 'end') return;
     gameStatus.value = 'end';
     clearInterval(timer);
     if (recognition && isRecording.value) recognition.stop();
 
     if (studentCookie.value && !studentCookie.value.isAnon) {
-        await supabase.from('game_records').insert([{
+        const missedWords = sentences.value.flatMap(sentence => sentence.missedWords);
+        const speakingDetails = {
+            version: 2,
+            sentenceMaxScore,
+            totalMaxScore: sentences.value.length * sentenceMaxScore,
+            sentences: sentences.value.map((sentence, index) => ({
+                number: index + 1,
+                target: sentence.en,
+                transcript: sentence.transcript,
+                score: sentence.scoreEarned,
+                correctCount: sentence.correctCount,
+                wordCount: sentence.wordCount,
+                pointsPerWord: sentence.wordCount ? Number((sentenceMaxScore / sentence.wordCount).toFixed(2)) : 0,
+                missedWords: sentence.missedWords,
+                extraWords: sentence.extraWords
+            }))
+        };
+        const { error } = await supabase.from('game_records').insert([{
             student_id: studentCookie.value.id, 
             game_type: '英語口說學霸', 
+            version: '口說多元評量',
+            volume: `${selectedGrade.value}年級`,
+            unit_played: `${selectedGrade.value}年級（${sentences.value.length}題）`,
             score: totalCombinedScore.value, 
             time_taken_seconds: timeSpent.value,
-            correct_words: `單字得分:${wordScoreTotal.value}, 句子得分:${sentenceScoreTotal.value}`
+            mistakes: missedWords.length,
+            wrong_words: speakingDetails.sentences
+                .filter(sentence => sentence.missedWords.length)
+                .map(sentence => `第${sentence.number}句：${sentence.missedWords.join('、')}`)
+                .join('；'),
+            correct_words: `SPEAKING_V2:${JSON.stringify(speakingDetails)}`,
+            device_info: navigator.userAgent
         }]);
+        if (error) errorMsg.value = `⚠️ 成績儲存失敗：${error.message}`;
     }
 };
 
@@ -266,9 +339,12 @@ onUnmounted(() => {
     
     <header class="t-header retro-element">
       <h2 class="t-title">🗣️ 英語口說學霸</h2>
+      <span v-if="selectedGrade" class="grade-chip">{{ selectedGrade }} 年級</span>
       <div v-if="gameStatus === 'playing' || gameStatus === 'end'" class="t-timer">
-         <span style="color:#4caf50; margin-right: 10px;">單字: {{ wordScoreTotal }}</span>
-         <span style="color:#ff9800; margin-right: 15px;">句子: {{ sentenceScoreTotal }}</span>
+         <template v-if="allCompleted || gameStatus === 'end'">
+           <span style="color:#4caf50; margin-right: 15px;">總分: {{ totalCombinedScore }} / 300</span>
+         </template>
+         <span v-else style="color:#ffeb3b; margin-right: 15px;">完成 {{ completedCount }} / 3</span>
          <span>⏱️ {{ timeSpent }}s</span>
       </div>
       <NuxtLink to="/" class="retro-btn btn-small btn-danger" style="text-decoration:none;">離開</NuxtLink>
@@ -280,13 +356,25 @@ onUnmounted(() => {
       <div class="rpg-dialog retro-element" style="max-width: 600px;">
         <div class="icon-big">🎤</div>
         <h2 style="color:#ffeb3b; margin-bottom: 15px;">英語口說多元評量</h2>
+
+        <div class="grade-picker">
+          <h3>請先選擇年級</h3>
+          <div class="grade-options">
+            <button v-for="grade in [7, 8, 9]" :key="grade" class="grade-btn" :class="{ selected: selectedGrade === grade }" @click="selectGrade(grade)">
+              {{ grade }} 年級
+            </button>
+          </div>
+          <p v-if="isLoadingSentences">題庫載入中…</p>
+          <p v-else-if="selectedGrade">已載入 {{ selectedGrade }} 年級，共 {{ sentences.length }} 題。</p>
+        </div>
         
         <div class="rules-box" style="margin-bottom: 20px; border-color: #ff9800;">
             <p>1️⃣ <b>發音練習</b>：點擊喇叭可聽整句發音，點擊「個別單字」可單獨聽單字發音。</p>
             <p>2️⃣ <b>錄音檢測</b>：點擊錄音鈕後對著麥克風唸出句子，系統會自動評分！</p>
-            <p>3️⃣ <b>計分方式</b>：<br>
-               🔸 單字唸對 +{{ config.word_score }}，漏唸或唸錯 -{{ config.word_penalty }} 分。<br>
-               🔸 句子完整度最高可得 {{ config.sentence_score }} 分。
+            <p>3️⃣ <b>自由選題</b>：三句可用任意順序練習，全部完成後才會結算並儲存成績。</p>
+            <p>4️⃣ <b>計分方式</b>：<br>
+               🔸 每句滿分 100 分，三句合計 300 分。<br>
+               🔸 每個單字平均分配該句 100 分；例如 5 個字，每字 20 分。
             </p>
         </div>
 
@@ -295,14 +383,25 @@ onUnmounted(() => {
             <p style="margin:0; font-size: 0.85rem;">首次錄音時，瀏覽器會要求<b>麥克風權限</b>，請務必點選「允許」。若點擊錄音無反應，請至手機的「設定 > 隱私權 > 麥克風」中確認是否已開啟瀏覽器的權限。</p>
         </div>
 
-        <button class="retro-btn btn-primary" style="margin-top:20px; width:100%; font-size: 1.3rem; padding: 15px;" @click="startGame">開始測驗</button>
+        <button class="retro-btn btn-primary" :disabled="!selectedGrade || !sentences.length || isLoadingSentences" style="margin-top:20px; width:100%; font-size: 1.3rem; padding: 15px;" @click="startGame">{{ selectedGrade ? `開始 ${selectedGrade} 年級測驗` : '請先選擇年級' }}</button>
       </div>
     </div>
 
     <div v-else-if="gameStatus === 'playing'" class="game-container">
         
         <div class="progress-bar">
-            <span>題目進度: {{ currentIndex + 1 }} / {{ sentences.length }}</span>
+            <span>完成進度：{{ completedCount }} / 3</span>
+            <small>三句可自由選擇，全部完成後才會結算成績</small>
+        </div>
+
+        <div class="sentence-picker" aria-label="選擇練習句子">
+            <button v-for="(sentence, index) in sentences" :key="sentence.id" type="button"
+                    class="sentence-choice" :class="{ active: currentIndex === index, completed: sentence.completed }"
+                    :disabled="isRecording" @click="selectSentence(index)">
+                <span class="choice-number">{{ sentence.completed ? '✓' : index + 1 }}</span>
+                <span class="choice-text">{{ sentence.en }}</span>
+                <small>{{ sentence.completed ? '已完成，可重新練習' : '尚未完成' }}</small>
+            </button>
         </div>
 
         <div class="sentence-box retro-element">
@@ -338,16 +437,17 @@ onUnmounted(() => {
             <h3 style="margin-top:0; color: #ffeb3b;">📊 評分結果</h3>
             <div class="score-details">
                 <div class="s-card">
-                    <div class="s-title">單字得分</div>
-                    <div class="s-val" style="color: #4caf50;">+{{ currentSentence.wordScoreEarned }}</div>
+                    <div class="s-title">正確單字</div>
+                    <div class="s-val" style="color: #4caf50;">{{ currentSentence.correctCount }} / {{ currentSentence.wordCount }}</div>
+                    <small>每字 {{ currentSentence.wordCount ? (100 / currentSentence.wordCount).toFixed(2) : 0 }} 分</small>
                 </div>
                 <div class="s-card">
-                    <div class="s-title">句子完整度</div>
-                    <div class="s-val" style="color: #ff9800;">+{{ currentSentence.sentenceScoreEarned }} <span style="font-size:0.8rem; color:#aaa;">/ {{ config.sentence_score }}</span></div>
+                    <div class="s-title">本句得分</div>
+                    <div class="s-val" style="color: #ff9800;">{{ currentSentence.scoreEarned }} <span style="font-size:0.8rem; color:#aaa;">/ 100</span></div>
                 </div>
             </div>
-            <button class="retro-btn btn-primary" style="width: 100%; margin-top: 15px; font-size: 1.2rem; padding: 10px;" @click="nextSentence">
-                {{ currentIndex < sentences.length - 1 ? '⏭️ 繼續下一題' : '🏁 完成測驗' }}
+            <button class="retro-btn btn-primary" :disabled="!allCompleted" style="width: 100%; margin-top: 15px; font-size: 1.2rem; padding: 10px;" @click="endGame">
+                {{ allCompleted ? '🏁 三句皆完成，結算成績' : `尚有 ${3 - completedCount} 句未完成` }}
             </button>
         </div>
 
@@ -357,10 +457,9 @@ onUnmounted(() => {
        <div class="rpg-dialog retro-element">
           <h1>🎉 測驗完成</h1>
           <div class="final-score-box">
-              <p style="color:#4caf50;">單字總分：{{ wordScoreTotal }}</p>
-              <p style="color:#ff9800;">句子總分：{{ sentenceScoreTotal }}</p>
+              <p v-for="(sentence, index) in sentences" :key="sentence.id" style="color:#ffcc80;">第 {{ index + 1 }} 句：{{ sentence.scoreEarned }} / 100</p>
               <hr style="border-color: #555; margin: 10px 0;">
-              <h2 style="margin:0; color:#fff;">總成績：{{ totalCombinedScore }}</h2>
+              <h2 style="margin:0; color:#fff;">總成績：{{ totalCombinedScore }} / 300</h2>
           </div>
           <NuxtLink to="/" class="retro-btn btn-primary" style="margin-top:20px; display:inline-block; width: 100%;">返回首頁</NuxtLink>
        </div>
@@ -376,6 +475,14 @@ onUnmounted(() => {
 .btn-primary { background: #0f3460; border-color: #4a4e69; box-shadow: 0 4px 0 #0a2240; }
 .btn-danger { background: #d32f2f; border-color: #e57373; box-shadow: 0 4px 0 #b71c1c; }
 .btn-small { padding: 5px 10px; font-size: 1rem; box-shadow: 0 2px 0 #b71c1c; }
+.retro-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.grade-chip { background:#ff9800; color:#1a1a2e; padding:5px 10px; border-radius:999px; font-weight:900; }
+.grade-picker { margin: 0 0 20px; padding: 15px; border: 2px solid #4a4e69; border-radius: 10px; background: #111827; }
+.grade-picker h3 { margin: 0 0 12px; color: #fff; }
+.grade-picker p { margin: 10px 0 0; color: #cbd5e1; }
+.grade-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.grade-btn { padding: 14px 8px; border: 2px solid #ff9800; border-radius: 8px; background: #1f2937; color: #ffcc80; font: inherit; font-weight: 900; cursor: pointer; }
+.grade-btn.selected { background: #ff9800; color: #111827; box-shadow: 0 0 0 3px #ffcc8055; }
 
 .t-header { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; border-radius: 0; border-top: none; border-left: none; border-right: none; margin-bottom: 10px;}
 .t-title { margin: 0; font-size: 1.2rem; color: #e94560;}
@@ -390,7 +497,19 @@ onUnmounted(() => {
 /* 遊戲畫面佈局 */
 .game-container { flex: 1; display: flex; flex-direction: column; max-width: 800px; margin: 0 auto; width: 100%; padding: 0 10px 20px 10px; gap: 15px; box-sizing: border-box; }
 
-.progress-bar { text-align: center; color: #aaa; font-weight: bold; font-size: 1.1rem; }
+.progress-bar { display:flex; flex-direction:column; gap:4px; text-align: center; color: #ddd; font-weight: bold; font-size: 1.1rem; }
+.progress-bar small { color:#ffcc80; font-size:.82rem; }
+.sentence-picker { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.sentence-choice { min-height:110px; display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:12px; border:2px solid #4a4e69; border-radius:9px; background:#101526; color:#fff; text-align:left; cursor:pointer; font:inherit; transition:.15s; }
+.sentence-choice:hover:not(:disabled), .sentence-choice.active { border-color:#ff9800; transform:translateY(-2px); }
+.sentence-choice.active { box-shadow:0 0 0 3px #ff980044; }
+.sentence-choice.completed { border-color:#4caf50; background:#102418; }
+.sentence-choice:disabled { cursor:not-allowed; opacity:.7; }
+.choice-number { display:grid; place-items:center; min-width:28px; height:28px; padding:0 4px; border-radius:999px; background:#ff9800; color:#111827; font-weight:900; }
+.sentence-choice.completed .choice-number { background:#4caf50; color:#fff; }
+.choice-text { font-weight:900; line-height:1.3; }
+.sentence-choice small { margin-top:auto; color:#aaa; }
+.sentence-choice.completed small { color:#a5d6a7; }
 
 /* 句子顯示區 */
 .sentence-box { display: flex; flex-direction: column; align-items: center; border-color: #0f3460; }
@@ -434,5 +553,10 @@ onUnmounted(() => {
 @media (min-width: 768px) {
     .word-span { font-size: 2.5rem; }
     .t-result { font-size: 1.5rem; }
+}
+@media (max-width: 700px) {
+    .sentence-picker { grid-template-columns:1fr; }
+    .sentence-choice { min-height:88px; }
+    .t-header { flex-wrap:wrap; gap:8px; }
 }
 </style>

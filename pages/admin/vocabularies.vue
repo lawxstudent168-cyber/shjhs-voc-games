@@ -1,6 +1,8 @@
 <script setup>
-import { ref, onMounted, watch } from 'vue';
+import { computed, ref, onMounted, watch, nextTick } from 'vue';
 import Papa from 'papaparse';
+import { isNamedVocabularyVersion, namedVocabularyVersion, vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
+import { readVocabularyCatalog, writeVocabularyCatalog } from '~/lib/vocabulary-catalog';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
@@ -8,11 +10,284 @@ const supabase = useSupabaseClient();
 const vocabularies = ref([]);
 const isLoading = ref(true);
 const isUploading = ref(false);
+const vocabularyImportResult = ref('');
+const exampleImport = ref(null);
+const exampleImportError = ref('');
+const exampleImportBusy = ref(false);
+const exportVersionExamples = async () => {
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('vocabularies').select('version,volume,unit,en_us,zh_tw,example_en,example_zh')
+      .eq('version', selectedVersion.value).order('id').range(from, from + 999);
+    if (error) { exampleImportError.value = error.message; return; }
+    rows.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  const csv = '\uFEFF' + Papa.unparse(rows, { columns: ['version', 'volume', 'unit', 'en_us', 'zh_tw', 'example_en', 'example_zh'] });
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${vocabularyVersionLabel(selectedVersion.value)}-全冊單字例句.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+const normalizeExampleWord = value => String(value || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9]+/g, ' ').trim();
+const exampleAliases = { 'years old': 'year s old', 'sons': 'son', 'walls': 'wall', 'parents': 'parent', 'cookies': 'cookie', 'notebooks': 'notebook', 'sundays': 'sunday', 'months': 'month', 'tigers': 'tiger', 'zebras': 'zebra', 'monkeys': 'monkey', 'foxes': 'fox', 'bears': 'bear', 'studying': 'study', 'thinking': 'think', 'reporting': 'report', 'cleaning up': 'clean up', 'taking a picture': 'take a picture', 'shaking hands': 'shake hands', 'guy': 'guys', 'can': 'can t' };
+const exampleWordKey = value => exampleAliases[normalizeExampleWord(value)] || normalizeExampleWord(value);
+
+const prepareExampleImport = file => {
+  exampleImport.value = null;
+  exampleImportError.value = '';
+  if (!file) return;
+  Papa.parse(file, {
+    header: true, skipEmptyLines: true,
+    complete: async results => {
+      const rows = results.data.filter(row => row.en_us && row.unit);
+      if (!rows.length || !Object.hasOwn(results.data[0], 'example_en') || !Object.hasOwn(results.data[0], 'example_zh')) { exampleImportError.value = 'CSV 需有 unit、en_us、example_en、example_zh 欄位。'; return; }
+      const books = [...new Set(rows.map(row => String(row.volume || selectedVolume.value).trim()))];
+      const dbRows = [];
+      for (const volume of books) {
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await supabase.from('vocabularies').select('id,volume,unit,en_us,example_en,example_zh')
+            .eq('version', selectedVersion.value).eq('volume', volume).order('id').range(from, from + 999);
+          if (error) { exampleImportError.value = error.message; return; }
+          dbRows.push(...(data || []));
+          if (!data || data.length < 1000) break;
+        }
+      }
+      const byKey = new Map();
+      for (const row of dbRows) {
+        const key = `${row.volume}|${row.unit}|${exampleWordKey(row.en_us)}`;
+        byKey.set(key, [...(byKey.get(key) || []), row]);
+      }
+      const updates = [], unmatched = [];
+      for (const row of rows) {
+        const key = `${String(row.volume || selectedVolume.value).trim()}|${String(row.unit).trim()}|${exampleWordKey(row.en_us)}`;
+        const matches = byKey.get(key) || [];
+        if (matches.length !== 1) unmatched.push(`${row.unit} ${row.en_us}${matches.length > 1 ? '（重複單字）' : ''}`);
+        else if (row.example_en && row.example_zh) updates.push({ id: matches[0].id, word: row.en_us, unit: row.unit, example_en: String(row.example_en).trim(), example_zh: String(row.example_zh).trim() });
+      }
+      exampleImport.value = { fileName: file.name, version: selectedVersion.value, total: rows.length, updates, unmatched };
+    },
+    error: error => { exampleImportError.value = error.message; }
+  });
+};
+
+const applyExampleImport = async () => {
+  if (!exampleImport.value?.updates.length || exampleImportBusy.value) return;
+  if (exampleImport.value.version !== selectedVersion.value) { exampleImportError.value = '版本已變更，請重新選擇匯入檔。'; return; }
+  exampleImportBusy.value = true;
+  let done = 0;
+  for (const row of exampleImport.value.updates) {
+    const { error } = await supabase.from('vocabularies').update({ example_en: row.example_en, example_zh: row.example_zh }).eq('id', row.id);
+    if (error) { exampleImportError.value = `已更新 ${done} 筆；${row.unit} ${row.word} 失敗：${error.message}`; break; }
+    done++;
+  }
+  if (done === exampleImport.value.updates.length) {
+    exampleImportError.value = `已更新 ${done} 筆來源例句。`;
+    exampleImport.value = null;
+    await fetchVocabularies();
+  }
+  exampleImportBusy.value = false;
+};
 
 // 畫面上的篩選器狀態
 const selectedVersion = ref('翰林');
+const versionOptions = ref([]);
+const databaseVersions = ref([]);
+const versionBusy = ref(false);
+const versionMessage = ref('');
+const versionVolumes = ref({});
 const selectedVolume = ref('B4');
 const selectedUnit = ref('U1');
+const isElementaryVersion = computed(() => versionVolumes.value[selectedVersion.value]?.some(volume => String(volume).startsWith('E')) || selectedVersion.value.includes('國小'));
+const fetchVersionOptions = async () => {
+  const versions = new Set();
+  const stored = new Set();
+  const volumes = {};
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('vocabularies').select('version,volume').order('id').range(from, from + 999);
+    if (error) break;
+    data?.forEach(row => { if (row.version) { versions.add(row.version); stored.add(row.version); (volumes[row.version] ||= new Set()).add(row.volume); } });
+    if (!data || data.length < 1000) break;
+  }
+  versionOptions.value = versions.size ? [...versions] : [selectedVersion.value];
+  databaseVersions.value = [...stored];
+  versionVolumes.value = Object.fromEntries(Object.entries(volumes).map(([name, list]) => [name, [...list]]));
+  if (versionOptions.value.length && !versionOptions.value.includes(selectedVersion.value)) selectedVersion.value = versionOptions.value[0];
+};
+
+const versionExists = computed(() => databaseVersions.value.includes(selectedVersion.value));
+const updateCatalogVersion = async (oldName, newName = '') => {
+  const { data, error } = await supabase.from('system_settings')
+    .select('*').eq('id', 1).maybeSingle();
+  if (error || !data) return error?.message || '';
+  const locked = Array.isArray(data.locked_units) ? data.locked_units : [];
+  const catalog = readVocabularyCatalog(locked);
+  let updated = locked.filter(item => typeof item === 'string' && !item.startsWith(`${oldName}|`));
+  if (newName) updated = locked.map(item => typeof item === 'string' && item.startsWith(`${oldName}|`) ? `${newName}${item.slice(oldName.length)}` : item);
+  if (catalog) {
+    catalog.versions = catalog.versions.map(name => name === oldName ? newName : name).filter(Boolean);
+    if (catalog.names[oldName]) {
+      if (newName) catalog.names[newName] = catalog.names[oldName];
+      delete catalog.names[oldName];
+    }
+    updated = writeVocabularyCatalog(updated, catalog);
+  }
+  const payload = { locked_units: updated };
+  for (const field of ['theme_task_version', 'bgm_task_version']) {
+    if (data[field] === oldName) payload[field] = newName || databaseVersions.value.find(version => version !== oldName) || oldName;
+  }
+  if (data.grade_access_settings) {
+    const grades = structuredClone(data.grade_access_settings);
+    for (const settings of Object.values(grades)) {
+      for (const field of ['theme_task_version', 'bgm_task_version']) {
+        if (settings?.[field] === oldName) settings[field] = newName || databaseVersions.value.find(version => version !== oldName) || oldName;
+      }
+    }
+    payload.grade_access_settings = grades;
+  }
+  const result = await supabase.from('system_settings').update(payload).eq('id', 1);
+  return result.error?.message || '';
+};
+
+const updateVersionReferences = async (oldName, newName = '') => {
+  const failures = [];
+  const replaceKeys = values => values.map(value => typeof value === 'string' && value.startsWith(`${oldName}|`)
+    ? (newName ? `${newName}${value.slice(oldName.length)}` : null) : value).filter(Boolean);
+  for (const [table, key, field] of [
+    ['students', 'id', 'allowed_vocab_scope'],
+    ['happy_farm_lesson_access', 'class_name', 'units'],
+    ['isekai_farm_lesson_access', 'class_name', 'units'],
+    ['class_game_unlock_rules', 'id', 'requirement_scope']
+  ]) {
+    for (let from = 0; ; from += 500) {
+      const { data, error } = await supabase.from(table).select(`${key},${field}`).order(key).range(from, from + 499);
+      if (error) { failures.push(`${table}：${error.message}`); break; }
+      for (const row of data || []) {
+        const original = row[field];
+        const list = Array.isArray(original) ? original : original?.scopes;
+        if (!Array.isArray(list) || !list.some(value => typeof value === 'string' && value.startsWith(`${oldName}|`))) continue;
+        const updated = Array.isArray(original) ? replaceKeys(original) : { ...original, scopes: replaceKeys(list) };
+        const result = await supabase.from(table).update({ [field]: updated }).eq(key, row[key]);
+        if (result.error) failures.push(`${table}：${result.error.message}`);
+      }
+      if (!data || data.length < 500) break;
+    }
+  }
+  return failures;
+};
+
+const migrateVersionRecords = async (oldName, newName) => {
+  const results = [];
+  for (const table of ['game_records', 'grammar_student_answers']) {
+    const { count, error: countError } = await supabase.from(table).select('*', { count: 'exact', head: true }).eq('version', oldName);
+    if (countError) { results.push(`${table} 查詢失敗：${countError.message}`); continue; }
+    if (!count) continue;
+    const { error } = await supabase.from(table).update({ version: newName }).eq('version', oldName);
+    if (error) { results.push(`${table} 更新失敗：${error.message}`); continue; }
+    const { count: remaining, error: verifyError } = await supabase.from(table).select('*', { count: 'exact', head: true }).eq('version', oldName);
+    results.push(verifyError ? `${table} 無法核對：${verifyError.message}` : remaining ? `${table} 仍有 ${remaining} 筆舊版紀錄` : `${table} 已接續 ${count} 筆`);
+  }
+  const legacy = [];
+  for (let from = 0; ; from += 500) {
+    const { data, error } = await supabase.from('game_records').select('id,unit_played')
+      .eq('game_type', '文法遊樂園').is('version', null).like('unit_played', `${oldName} %`)
+      .order('id').range(from, from + 499);
+    if (error) { results.push(`舊文法遊樂園紀錄查詢失敗：${error.message}`); break; }
+    legacy.push(...(data || []));
+    if (!data || data.length < 500) break;
+  }
+  let legacyDone = 0;
+  for (const row of legacy) {
+    const match = row.unit_played?.slice(oldName.length).trim().match(/^(B[1-6])-(.+)$/);
+    if (!match) continue;
+    const { error } = await supabase.from('game_records').update({ version: newName, volume: match[1], unit_played: match[2] }).eq('id', row.id);
+    if (!error) legacyDone++;
+    else results.push(`舊文法遊樂園紀錄更新失敗：${error.message}`);
+  }
+  if (legacyDone) results.push(`舊文法遊樂園紀錄已接續 ${legacyDone} 筆`);
+  return results;
+};
+
+const reconnectOldRecords = async () => {
+  const target = selectedVersion.value;
+  if (!versionExists.value || versionBusy.value) return;
+  const oldName = prompt(`將哪個舊版本的紀錄接續到「${vocabularyVersionLabel(target)}」？請輸入舊版完整名稱：`)?.trim();
+  if (!oldName || oldName === target) return;
+  if (databaseVersions.value.includes(oldName)) { versionMessage.value = '舊名稱仍是現有單字版本，請先確認要接續的版本。'; return; }
+  if (!confirm(`確認將紀錄中的「${oldName}」改為「${target}」？此操作會更新遊戲及文法作答紀錄的版本欄位。`)) return;
+  versionBusy.value = true;
+  versionMessage.value = (await migrateVersionRecords(oldName, target)).join('；') || '找不到使用舊版本名稱的紀錄。';
+  versionBusy.value = false;
+};
+
+const renameVersion = async () => {
+  const oldName = selectedVersion.value;
+  if (!versionExists.value || versionBusy.value) return;
+  const visibleName = vocabularyVersionLabel(oldName);
+  const requestedName = prompt(`將「${visibleName}」改名為：`, visibleName)?.trim();
+  if (!requestedName) return;
+  if (requestedName.length > 60 || requestedName.includes('|') || requestedName.startsWith('版本庫｜')) {
+    versionMessage.value = '版本名稱不可超過 60 字，也不可包含 | 或「版本庫｜」內部前綴。'; return;
+  }
+  const newName = isNamedVocabularyVersion(oldName) ? namedVocabularyVersion(requestedName) : requestedName;
+  if (newName === oldName) return;
+  if (databaseVersions.value.some(version => version !== oldName && vocabularyVersionLabel(version) === requestedName)) {
+    versionMessage.value = '畫面上已有相同名稱的版本，請使用不同名稱。'; return;
+  }
+  versionBusy.value = true;
+  versionMessage.value = '';
+  const { error } = await supabase.from('vocabularies').update({ version: newName }).eq('version', oldName);
+  if (error) versionMessage.value = `改名失敗：${error.message}`;
+  else {
+    const { count: remaining, error: verifyError } = await supabase.from('vocabularies').select('id', { count: 'exact', head: true }).eq('version', oldName);
+    if (verifyError || remaining) {
+      versionMessage.value = `部分單字未改名，請先檢查舊版本剩餘筆數：${verifyError?.message || remaining}`;
+      await fetchVersionOptions();
+      versionBusy.value = false;
+      return;
+    }
+    const settingsError = await updateCatalogVersion(oldName, newName);
+    const referenceErrors = await updateVersionReferences(oldName, newName);
+    const recordResults = await migrateVersionRecords(oldName, newName);
+    selectedVersion.value = newName;
+    await fetchVersionOptions();
+    versionMessage.value = settingsError || referenceErrors.length
+      ? `「${vocabularyVersionLabel(newName)}」已改名；部分權限設定未更新：${[settingsError, ...referenceErrors].filter(Boolean).join('；')}。${recordResults.join('；')}`
+      : `版本已改名為「${vocabularyVersionLabel(newName)}」。${recordResults.join('；') || '沒有舊版紀錄需要接續。'}`;
+  }
+  versionBusy.value = false;
+};
+
+const deleteVersion = async () => {
+  const name = selectedVersion.value;
+  if (!versionExists.value || versionBusy.value) return;
+  const { count, error: countError } = await supabase.from('vocabularies').select('id', { count: 'exact', head: true }).eq('version', name);
+  if (countError) { versionMessage.value = `無法確認筆數：${countError.message}`; return; }
+  if (prompt(`將刪除「${vocabularyVersionLabel(name)}」全部 ${count} 筆單字，且無法復原。請輸入畫面上的版本名稱確認：`) !== vocabularyVersionLabel(name)) return;
+  versionBusy.value = true;
+  versionMessage.value = '';
+  const { error } = await supabase.from('vocabularies').delete().eq('version', name);
+  if (error) versionMessage.value = `刪除失敗：${error.message}`;
+  else {
+    const { count: remaining, error: verifyError } = await supabase.from('vocabularies').select('id', { count: 'exact', head: true }).eq('version', name);
+    if (verifyError || remaining) {
+      versionMessage.value = `部分單字未刪除，請先檢查剩餘筆數：${verifyError?.message || remaining}`;
+      await fetchVersionOptions();
+      versionBusy.value = false;
+      return;
+    }
+    const settingsError = await updateCatalogVersion(name);
+    const referenceErrors = await updateVersionReferences(name);
+    selectedVersion.value = databaseVersions.value.find(version => version !== name) || '翰林';
+    await fetchVersionOptions();
+    versionMessage.value = settingsError || referenceErrors.length
+      ? `已刪除「${vocabularyVersionLabel(name)}」的 ${count} 筆；部分權限設定未更新：${[settingsError, ...referenceErrors].filter(Boolean).join('；')}`
+      : `已刪除「${vocabularyVersionLabel(name)}」的 ${count} 筆單字。既有遊玩紀錄仍保留。`;
+  }
+  versionBusy.value = false;
+};
 
 // 編輯或新增單字的表單資料 (🌟 已修正為 example_en 與 example_zh)
 const showModal = ref(false);
@@ -31,26 +306,36 @@ const formData = ref({
 // 從資料庫載入單字列表
 const fetchVocabularies = async () => {
   isLoading.value = true;
+  const requestedVersion = selectedVersion.value;
+  const requestedVolume = selectedVolume.value;
+  const requestedUnit = selectedUnit.value;
   let query = supabase.from('vocabularies').select('*')
-    .eq('version', selectedVersion.value)
-    .eq('volume', selectedVolume.value)
-    .eq('unit', selectedUnit.value)
+    .eq('version', requestedVersion)
+    .eq('volume', requestedVolume)
+    .eq('unit', requestedUnit)
     .order('id', { ascending: true });
 
   const { data, error } = await query;
+  if (requestedVersion !== selectedVersion.value || requestedVolume !== selectedVolume.value || requestedUnit !== selectedUnit.value) return null;
   if (!error && data) {
     vocabularies.value = data;
   }
   isLoading.value = false;
+  return error ? null : data;
 };
 
 // 監聽篩選條件變化，自動重新載入
+watch(selectedVersion, () => {
+  selectedVolume.value = isElementaryVersion.value ? 'E1' : 'B1';
+  selectedUnit.value = 'U1';
+});
 watch([selectedVersion, selectedVolume, selectedUnit], () => {
   fetchVocabularies();
 });
 
 onMounted(() => {
   fetchVocabularies();
+  fetchVersionOptions();
 });
 
 // 打開新增視窗
@@ -134,7 +419,7 @@ const exportToCSV = () => {
   const encodedUri = encodeURI(csvContent);
   const link = document.createElement("a");
   link.setAttribute("href", encodedUri);
-  link.setAttribute("download", `vocabularies_${selectedVersion.value}_${selectedVolume.value}_${selectedUnit.value}.csv`);
+  link.setAttribute("download", `vocabularies_${vocabularyVersionLabel(selectedVersion.value)}_${selectedVolume.value}_${selectedUnit.value}.csv`);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -146,6 +431,7 @@ const handleFileUpload = (event) => {
   if (!file) return;
 
   isUploading.value = true;
+  vocabularyImportResult.value = '';
   Papa.parse(file, {
     header: true,
     skipEmptyLines: true,
@@ -170,8 +456,17 @@ const handleFileUpload = (event) => {
         if (error) {
           alert('匯入失敗：' + error.message);
         } else {
-          alert(`✅ 成功匯入 ${cleanData.length} 個單字！`);
-          fetchVocabularies(); 
+          const destination = cleanData[0];
+          const destinations = new Set(cleanData.map(row => `${row.version}\u0000${row.volume}\u0000${row.unit}`));
+          versionOptions.value = [...new Set([...versionOptions.value, ...cleanData.map(row => row.version)])];
+          selectedVersion.value = destination.version;
+          await nextTick();
+          selectedVolume.value = destination.volume;
+          selectedUnit.value = destination.unit;
+          await nextTick();
+          const visibleRows = await fetchVocabularies();
+          vocabularyImportResult.value = `已匯入 ${cleanData.length} 筆至 ${destination.version}／${destination.volume}／${destination.unit}${destinations.size > 1 ? ` 等 ${destinations.size} 個位置` : ''}；目前顯示 ${visibleRows?.length ?? '讀取失敗'} 筆。`;
+          await fetchVersionOptions();
         }
       } else {
         alert('CSV 格式錯誤或沒有有效資料 (請確認表頭有 en_us 和 zh_tw)');
@@ -204,38 +499,57 @@ const handleFileUpload = (event) => {
           <input type="file" @change="handleFileUpload" accept=".csv" style="display: none;" :disabled="isUploading" />
           {{ isUploading ? '匯入中...' : '📥 匯入CSV' }}
         </label>
+        <label class="retro-btn import-btn">
+          <input type="file" accept=".csv,text/csv" style="display:none" @change="prepareExampleImport($event.target.files[0]); $event.target.value = ''">
+          📖 匯入既有單字例句
+        </label>
       </div>
     </div>
+
+    <p v-if="vocabularyImportResult" role="status" class="filters-panel retro-element">{{ vocabularyImportResult }}</p>
 
     <div class="filters-panel retro-element">
       <div class="filter-group">
         <label>版本：</label>
         <select v-model="selectedVersion" class="retro-input">
-          <option value="康軒">康軒</option>
-          <option value="翰林">翰林</option>
-          <option value="南一">南一</option>
+          <option v-for="name in versionOptions" :key="name" :value="name">{{ vocabularyVersionLabel(name) }}</option>
         </select>
+        <button class="retro-btn export-btn" type="button" :disabled="!versionExists || versionBusy" @click="renameVersion">修改版本名稱</button>
+        <button class="retro-btn export-btn" type="button" :disabled="!versionExists || versionBusy" @click="reconnectOldRecords">接續舊版紀錄</button>
+        <button class="retro-btn" type="button" :disabled="!versionExists || versionBusy" @click="deleteVersion">刪除整個版本</button>
       </div>
+      <p v-if="versionMessage" role="status">{{ versionMessage }}</p>
       <div class="filter-group">
         <label>冊數：</label>
         <select v-model="selectedVolume" class="retro-input">
-          <option value="B1">第一冊 (B1)</option>
-          <option value="B2">第二冊 (B2)</option>
-          <option value="B3">第三冊 (B3)</option>
-          <option value="B4">第四冊 (B4)</option>
-          <option value="B5">第五冊 (B5)</option>
-          <option value="B6">第六冊 (B6)</option>
+          <template v-if="isElementaryVersion"><option v-for="i in 10" :key="i" :value="`E${i}`">第 {{ i }} 冊 (E{{ i }})</option></template>
+          <template v-else><option v-for="i in 6" :key="i" :value="`B${i}`">第 {{ i }} 冊 (B{{ i }})</option></template>
         </select>
       </div>
       <div class="filter-group">
         <label>單元：</label>
         <select v-model="selectedUnit" class="retro-input">
           <option value="Get Ready">課前準備 (Get Ready)</option>
+          <option value="CF">跨文化 (CF)</option>
           <option v-for="i in 10" :key="i" :value="`U${i}`">單元 {{ i }} (U{{ i }})</option>
         </select>
       </div>
     </div>
 
+    <div v-if="exampleImport || exampleImportError" class="filters-panel retro-element" style="display:block">
+      <p v-if="exampleImportError">{{ exampleImportError }}</p>
+      <template v-if="exampleImport">
+        <h3>例句匯入預覽：{{ exampleImport.fileName }}</h3>
+        <p>目標版本：{{ vocabularyVersionLabel(exampleImport.version) }}；CSV 共 {{ exampleImport.total }} 筆；來源例句可更新 {{ exampleImport.updates.length }} 筆；未匹配 {{ exampleImport.unmatched.length }} 筆。缺少的例句可另行編輯或匯入。</p>
+        <details v-if="exampleImport.unmatched.length"><summary>查看未匹配單字</summary><p>{{ exampleImport.unmatched.join('、') }}</p></details>
+        <p>匯入只更新既有單字的中英文例句，不會新增單字。請先確認目標版本。</p>
+        <button class="retro-btn import-btn" type="button" :disabled="exampleImportBusy || !exampleImport.updates.length" @click="applyExampleImport">{{ exampleImportBusy ? '更新中…' : '確認更新例句' }}</button>
+      </template>
+    </div>
+
+    <div class="filters-panel retro-element" style="display:block"><button class="retro-btn export-btn" type="button" @click="exportVersionExamples">匯出目前版本全部例句 CSV</button></div>
+
+    <p v-if="isElementaryVersion">國小詞表使用獨立版本與 E1～E10 冊次。CSV 欄位請填 version、volume、unit、en_us、zh_tw；匯入前請核對出版社、冊次與中文釋義。</p>
     <div class="table-container retro-element">
       <p v-if="isLoading" class="loading-msg">⏳ 讀取中...</p>
       <table v-else class="retro-table">

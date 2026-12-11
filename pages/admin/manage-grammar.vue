@@ -1,11 +1,18 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue';
 import Papa from 'papaparse';
+import { isJuniorGrammarVersion, sharesGrammarBank } from '~/lib/vocabulary-version-family';
+import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
+import { readHiddenGrammarVersions, writeHiddenGrammarVersions } from '~/lib/grammar-version-menu';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
 
 const questions = ref([]);
+const vocabularyVersions = ref([]);
+const hiddenVersions = ref([]);
+const versionMenuBusy = ref(false);
+const versionMenuMessage = ref('');
 const isLoading = ref(true);
 const isUploading = ref(false);
 
@@ -23,28 +30,65 @@ const selectedIds = ref([]);
 
 const fetchQuestions = async () => {
   isLoading.value = true;
-  const { data } = await supabase.from('grammar_questions').select('*').order('version').order('volume').order('unit').order('id');
-  if (data) questions.value = data;
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('grammar_questions').select('*').order('id').range(from, from + 999);
+    if (error) break;
+    rows.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  questions.value = rows.filter(q => isJuniorGrammarVersion(q.version, q.volume)).sort((a, b) => String(a.version).localeCompare(String(b.version), 'zh-Hant')
+    || String(a.volume).localeCompare(String(b.volume), 'zh-Hant', { numeric: true })
+    || String(a.unit).localeCompare(String(b.unit), 'zh-Hant', { numeric: true })
+    || a.id - b.id);
   isLoading.value = false;
   selectedIds.value = []; // 重新載入時清空選取
 };
 
-onMounted(fetchQuestions);
+onMounted(async () => {
+  await fetchQuestions();
+  const { data: settings } = await supabase.from('system_settings').select('locked_units').eq('id', 1).single();
+  hiddenVersions.value = readHiddenGrammarVersions(settings?.locked_units);
+  const versions = new Set();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('vocabularies').select('version,volume').order('id').range(from, from + 999);
+    if (error || !data?.length) break;
+    data.forEach(row => { if (isJuniorGrammarVersion(row.version, row.volume)) versions.add(row.version); });
+    if (data.length < 1000) break;
+  }
+  vocabularyVersions.value = [...versions];
+});
 
 // 🌟 連動篩選器邏輯
 const availableVersions = computed(() => {
-  return ['ALL', ...new Set(questions.value.map(q => q.version))];
+  return ['ALL', ...allGrammarVersions.value.filter(version => !hiddenVersions.value.includes(version))];
 });
+const allGrammarVersions = computed(() => [...new Set([...questions.value.map(q => q.version), ...vocabularyVersions.value])].sort((a, b) => a.localeCompare(b, 'zh-Hant')));
+const setGrammarVersionVisible = async (version, visible) => {
+  versionMenuBusy.value = true;
+  versionMenuMessage.value = '';
+  const next = visible ? hiddenVersions.value.filter(name => name !== version) : [...new Set([...hiddenVersions.value, version])];
+  const { data, error: readError } = await supabase.from('system_settings').select('locked_units').eq('id', 1).single();
+  if (readError) { versionMenuMessage.value = `讀取設定失敗：${readError.message}`; versionMenuBusy.value = false; return; }
+  const { error } = await supabase.from('system_settings').update({ locked_units: writeHiddenGrammarVersions(data?.locked_units, next) }).eq('id', 1);
+  if (error) versionMenuMessage.value = `儲存失敗：${error.message}`;
+  else {
+    hiddenVersions.value = next;
+    if (selectedVersion.value === version && !visible) { onVersionChange(); selectedVersion.value = 'ALL'; }
+    versionMenuMessage.value = visible ? '已恢復版本選項。' : '已從選單移除；題目及作答紀錄仍保留。';
+  }
+  versionMenuBusy.value = false;
+};
 
 const availableVolumes = computed(() => {
   let qs = questions.value;
-  if (selectedVersion.value !== 'ALL') qs = qs.filter(q => q.version === selectedVersion.value);
+  if (selectedVersion.value !== 'ALL') qs = qs.filter(q => sharesGrammarBank(selectedVersion.value, q.version));
   return ['ALL', ...new Set(qs.map(q => q.volume))];
 });
 
 const availableUnits = computed(() => {
   let qs = questions.value;
-  if (selectedVersion.value !== 'ALL') qs = qs.filter(q => q.version === selectedVersion.value);
+  if (selectedVersion.value !== 'ALL') qs = qs.filter(q => sharesGrammarBank(selectedVersion.value, q.version));
   if (selectedVolume.value !== 'ALL') qs = qs.filter(q => q.volume === selectedVolume.value);
   return ['ALL', ...new Set(qs.map(q => q.unit))];
 });
@@ -56,7 +100,7 @@ const onVolumeChange = () => { selectedUnit.value = 'ALL'; };
 // 🌟 計算最終顯示的題目列表
 const filteredQuestions = computed(() => {
   return questions.value.filter(q => {
-    const matchV = selectedVersion.value === 'ALL' || q.version === selectedVersion.value;
+    const matchV = selectedVersion.value === 'ALL' || sharesGrammarBank(selectedVersion.value, q.version);
     const matchVol = selectedVolume.value === 'ALL' || q.volume === selectedVolume.value;
     const matchU = selectedUnit.value === 'ALL' || q.unit === selectedUnit.value;
     return matchV && matchVol && matchU;
@@ -142,7 +186,7 @@ const handleImportCsv = (event) => {
         question_text: row['題目'], 
         option_1: row['選項1'], option_2: row['選項2'], option_3: row['選項3'], option_4: row['選項4'],
         answer: parseInt(row['答案'])
-      })).filter(r => r.version && r.question_text && r.answer);
+      })).filter(r => isJuniorGrammarVersion(r.version, r.volume) && r.question_text && r.answer);
 
       if (formatted.length > 0) {
         const { error } = await supabase.from('grammar_questions').insert(formatted);
@@ -163,6 +207,7 @@ const openEdit = (q) => { editingQ.value = { ...q }; showEditModal.value = true;
 const saveEdit = async () => {
   const { id, ...updateData } = editingQ.value;
   if(!updateData.question_text || !updateData.answer) return alert("題目與答案不得為空！");
+  if (!isJuniorGrammarVersion(updateData.version, updateData.volume)) return alert('文法題庫只適用國中 B1～B6 版本。');
 
   const { error } = await supabase.from('grammar_questions').update(updateData).eq('id', id);
   if (error) alert("更新失敗：" + error.message);
@@ -193,11 +238,23 @@ const deleteQ = async (id) => {
       </div>
     </div>
 
+    <details class="retro-element" style="padding:14px;margin:14px 0">
+      <summary>管理文法版本選項</summary>
+      <p>取消勾選即可從版本選單移除；題目與學生作答紀錄不會刪除。重新勾選可恢復。</p>
+      <div style="display:flex;flex-wrap:wrap;gap:12px">
+        <label v-for="version in allGrammarVersions" :key="version" style="display:inline-flex;align-items:center;gap:6px">
+          <input type="checkbox" :checked="!hiddenVersions.includes(version)" :disabled="versionMenuBusy" @change="setGrammarVersionVisible(version, $event.target.checked)">
+          {{ vocabularyVersionLabel(version) }}
+        </label>
+      </div>
+      <p role="status">{{ versionMenuMessage }}</p>
+    </details>
+
     <div class="filter-panel retro-element">
       <div class="filter-item">
         <label>📚 版本：</label>
         <select v-model="selectedVersion" @change="onVersionChange" class="retro-input">
-          <option v-for="v in availableVersions" :key="v" :value="v">{{ v === 'ALL' ? '全部版本' : v }}</option>
+          <option v-for="v in availableVersions" :key="v" :value="v">{{ v === 'ALL' ? '全部版本' : vocabularyVersionLabel(v) }}</option>
         </select>
       </div>
       <div class="filter-item">

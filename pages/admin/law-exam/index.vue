@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue';
+import { LAND_REGULATION_GROUPS } from '~/utils/landRegulations';
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 const supabase = useSupabaseClient();
 
@@ -89,6 +90,60 @@ const deleteCourse = async (id, subject) => {
       <NuxtLink to="/admin/law-exam/manage" class="dash-card manage-card">
         <div class="icon">📚</div><h2>題庫與解析管理</h2>
       </NuxtLink>
+      <NuxtLink to="/admin/law-exam/rust" class="dash-card programming-card rust-card">
+        <div class="icon">🦀</div><h2>Rust 私人自學工作台</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/go" class="dash-card programming-card go-card">
+        <div class="icon">ʕ◔ϖ◔ʔ</div><h2>Go 私人自學工作台</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/nuxt" class="dash-card programming-card nuxt-card">
+        <div class="icon">▲</div><h2>Nuxt.js / Vue.js 私人課程</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/react" class="dash-card programming-card react-card">
+        <div class="icon">⚛</div><h2>React.js / Next.js 私人課程</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/svelte" class="dash-card programming-card svelte-card">
+        <div class="icon">S</div><h2>Svelte.js / SvelteKit 私人課程</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/java-kotlin" class="dash-card programming-card java-kotlin-card">
+        <div class="icon">☕</div><h2>Java / Kotlin 私人課程</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/csharp" class="dash-card programming-card csharp-card">
+        <div class="icon">C#</div><h2>C# / .NET 私人課程</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/c-cpp" class="dash-card programming-card c-cpp-card">
+        <div class="icon">C++</div><h2>C / C++ 私人課程</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/python-mojo" class="dash-card programming-card python-mojo-card">
+        <div class="icon">🐍🔥</div><h2>Python / Mojo 私人課程</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/php" class="dash-card programming-card php-card">
+        <div class="icon">PHP</div><h2>PHP 私人課程</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/git" class="dash-card programming-card git-card">
+        <div class="icon">⑂</div><h2>Git / GitHub 私人課程</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/containers" class="dash-card programming-card containers-card">
+        <div class="icon">📦</div><h2>Docker / Podman 私人課程</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/dart-flutter" class="dash-card programming-card dart-flutter-card">
+        <div class="icon">◢</div><h2>Dart / Flutter 私人課程</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/spanish" class="dash-card programming-card spanish-card">
+        <div class="icon">🇪🇸</div><h2>西班牙語私人學習專區</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/french" class="dash-card programming-card french-card">
+        <div class="icon">🇫🇷</div><h2>法語私人學習專區</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/german" class="dash-card programming-card german-card">
+        <div class="icon">🇩🇪</div><h2>德語私人學習專區</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/russian" class="dash-card programming-card russian-card">
+        <div class="icon">🇷🇺</div><h2>俄語私人學習專區</h2>
+      </NuxtLink>
+      <NuxtLink to="/admin/law-exam/korean" class="dash-card programming-card korean-card">
+        <div class="icon">🇰🇷</div><h2>韓語私人學習專區</h2>
+      </NuxtLink>
     </div>
 
     <hr class="section-divider" />
@@ -143,6 +198,18 @@ const deleteCourse = async (id, subject) => {
       <NuxtLink to="/admin/law-exam/public-servants-service-act" class="dash-card law-marine"><div class="icon">👔</div><h2>公務員服務法</h2></NuxtLink>
       <NuxtLink to="/admin/law-exam/public-servants-protection-act" class="dash-card law-forest"><div class="icon">🛡️</div><h2>公務人員保障法</h2></NuxtLink>
     </div>
+
+    <hr class="section-divider" />
+
+    <h3 class="section-title">🗺️ 地政士法規專區</h3>
+    <section v-for="group in LAND_REGULATION_GROUPS" :key="group.name" class="regulation-group">
+      <h4>{{ group.name }}</h4>
+      <div class="cards-grid">
+        <NuxtLink v-for="law in group.laws" :key="law.slug" :to="`/admin/law-exam/land-regulations/${law.slug}`" class="dash-card" :class="law.cardClass">
+          <div class="icon">{{ law.icon }}</div><h2>{{ law.title }}</h2><small v-if="law.scopeNote">限不動產相關條文</small>
+        </NuxtLink>
+      </div>
+    </section>
 
     <hr class="section-divider" />
 
@@ -218,6 +285,27 @@ const deleteCourse = async (id, subject) => {
 /* 舊有樣式不變 */
 .dashboard-container { font-family: sans-serif; max-width: 1100px; margin: 0 auto; padding: 40px 20px; }
 .header { text-align: center; margin-bottom: 40px; }
+.rust-card { background: linear-gradient(135deg, #1f2428, #9a3412) !important; color: white !important; border-color: #fb923c !important; }
+.go-card { background: linear-gradient(135deg, #10252e, #087e8b) !important; color: white !important; border-color: #22d3ee !important; }
+.nuxt-card { background: linear-gradient(135deg, #17132b, #075e54) !important; color: white !important; border-color: #34d399 !important; }
+.react-card { background: linear-gradient(135deg, #111827, #164e63) !important; color: white !important; border-color: #61dafb !important; }
+.svelte-card { background: linear-gradient(135deg, #251510, #9a3412) !important; color: white !important; border-color: #ff6a3d !important; }
+.java-kotlin-card { background: linear-gradient(135deg, #3f1d0b, #5b21b6) !important; color: white !important; border-color: #f59e0b !important; }
+.csharp-card { background: linear-gradient(135deg, #1e1b4b, #6d28d9) !important; color: white !important; border-color: #a78bfa !important; }
+.c-cpp-card { background: linear-gradient(135deg, #0f172a, #1d4ed8) !important; color: white !important; border-color: #60a5fa !important; }
+.python-mojo-card { background: linear-gradient(135deg, #1e3a5f, #c2410c) !important; color: white !important; border-color: #facc15 !important; }
+.php-card { background: linear-gradient(135deg, #1e1b4b, #4f46e5) !important; color: white !important; border-color: #a5b4fc !important; }
+.git-card { background: linear-gradient(135deg, #431407, #b91c1c) !important; color: white !important; border-color: #fb923c !important; }
+.containers-card { background: linear-gradient(135deg, #0c4a6e, #5b21b6) !important; color: white !important; border-color: #38bdf8 !important; }
+.dart-flutter-card { background: linear-gradient(135deg, #075985, #1d4ed8) !important; color: white !important; border-color: #67e8f9 !important; }
+.spanish-card { background: linear-gradient(135deg, #7c2d12, #dc2626) !important; color: white !important; border-color: #fbbf24 !important; }
+.french-card { background: linear-gradient(135deg, #1e3a8a, #be123c) !important; color: white !important; border-color: #f8fafc !important; }
+.german-card { background: linear-gradient(135deg, #111827, #dc2626) !important; color: white !important; border-color: #facc15 !important; }
+.russian-card { background: linear-gradient(135deg, #1d4ed8, #dc2626) !important; color: white !important; border-color: #f8fafc !important; }
+.korean-card { background: linear-gradient(135deg, #1e3a8a, #e11d48) !important; color: white !important; border-color: #f8fafc !important; }
+.programming-card,
+.programming-card h2,
+.programming-card .icon { color: #fff !important; }
 .back-btn { color: #64748b; text-decoration: none; font-weight: bold; background: white; padding: 6px 16px; border-radius: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); display: inline-block; margin-bottom: 20px; transition: 0.2s;}
 .back-btn:hover { background: #f1f5f9; color: #1e293b;}
 .header h1 { font-size: 32px; color: #1e293b; margin: 0 0 10px 0;}
@@ -248,6 +336,7 @@ const deleteCourse = async (id, subject) => {
 .manage-card:hover { border-color: #10b981; }
 
 .law-indigo:hover { border-color: #4f46e5; background: #eef2ff; } .law-rose:hover { border-color: #e11d48; background: #fff1f2; } .law-amber:hover { border-color: #d97706; background: #fffbeb; } .law-emerald:hover { border-color: #059669; background: #ecfdf5; } .law-violet:hover { border-color: #7c3aed; background: #f5f3ff; } .law-gray:hover { border-color: #374151; background: #f3f4f6; } .law-deep-purple:hover { border-color: #6d28d9; background: #ede9fe; } .law-rust:hover { border-color: #92400e; background: #fef3c7; } .law-marine:hover { border-color: #1e40af; background: #dbeafe; } .law-forest:hover { border-color: #065f46; background: #d1fae5; } .law-cyan:hover { border-color: #0891b2; background: #ecfeff; } .law-sky:hover { border-color: #0284c7; background: #f0f9ff; } .law-pink:hover { border-color: #ec4899; background: #fdf2f8; } .law-teal:hover { border-color: #14b8a6; background: #f0fdfa; } .law-orange:hover { border-color: #ea580c; background: #fff7ed; }
+.regulation-group{margin:18px 0 30px}.regulation-group h4{margin:0 0 12px;color:#475569;font-size:17px}.regulation-group .dash-card{position:relative}.regulation-group .dash-card small{display:block;margin-top:7px;color:#64748b;font-weight:700}
 .tag-emerald { background: #10b981; } .emerald-theme:hover { border-color: #10b981; background: white;}
 .tag-amber { background: #f59e0b; } .amber-theme:hover { border-color: #f59e0b; background: white;}
 .tag-rose { background: #e11d48; } .rose-theme:hover { border-color: #e11d48; background: white;}

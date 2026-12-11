@@ -1,4 +1,6 @@
 <script setup>
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 
 useHead({
@@ -149,7 +151,7 @@ const speakWord = (text) => {
   if ('speechSynthesis' in window && text) {
     window.speechSynthesis.cancel(); 
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'en-US'; utterance.rate = 0.9; window.speechSynthesis.speak(utterance);
+    utterance.lang = 'en-US'; utterance.rate = 0.9; window.speechSynthesis.speak(prepareEnglishUtterance(utterance));
   }
 };
 
@@ -246,7 +248,7 @@ onMounted(async () => {
     
     const { version, volume, unit } = route.query;
     if (version && volume && unit) {
-      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).eq('volume', volume).eq('unit', unit);
+      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
       if (data && data.length >= 5) allWords.value = data.filter(v => v.en_us && v.en_us.length > 0);
       else errorMsg.value = '⚠️ 該單元單字不足，無法進行對戰！';
     } else { errorMsg.value = '⚠️ 缺少單元參數！'; }

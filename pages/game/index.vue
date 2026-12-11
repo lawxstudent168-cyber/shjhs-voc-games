@@ -1,4 +1,6 @@
 <script setup>
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 
 const route = useRoute();
@@ -70,7 +72,7 @@ const speakWord = (text) => {
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US'; 
     utterance.rate = 0.9; 
-    window.speechSynthesis.speak(utterance);
+    window.speechSynthesis.speak(prepareEnglishUtterance(utterance));
   }
 };
 
@@ -115,7 +117,7 @@ onMounted(async () => {
 
     const { data, error } = await supabase.from('vocabularies')
       .select('*')
-      .eq('version', version).eq('volume', volume).eq('unit', unit);
+      .eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
     
     if (error) throw error;
     
@@ -178,7 +180,7 @@ const flipCard = (index) => {
     firstSelection.value = { index, card };
   } else {
     const isMatch = firstSelection.value.card.pairId === card.pairId;
-    let enWord = card.type === 'en' ? card.text : firstSelection.value.card.text;
+    const enWord = card.vocab.en_us;
 
     if (isMatch) {
       sfx.match(); // 播放配對成功音效
@@ -202,7 +204,9 @@ const flipCard = (index) => {
     } else {
       sfx.error(); // 播放點錯音效
       score.value -= gameConfig.value.match_penalty_points;
-      wrongWords.value.add(enWord);
+      // 兩張中文卡也要記錄各自對應的英文單字，供個人熟練度分析。
+      wrongWords.value.add(firstSelection.value.card.vocab.en_us);
+      wrongWords.value.add(card.vocab.en_us);
       
       const firstIdx = firstSelection.value.index;
       setTimeout(() => {

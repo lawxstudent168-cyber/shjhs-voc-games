@@ -8,6 +8,7 @@ const records = ref([]);
 const isLoading = ref(true);
 
 const selectedGameType = ref('單字方塊消消樂'); 
+const verbMonopolyTypes = ['動詞變化大富翁（八年級）', '動詞變化大富翁（九年級）'];
 const identityMode = ref('student'); 
 
 const showStudentModal = ref(false);
@@ -29,6 +30,16 @@ const parseDevice = (ua) => {
 const formatDateTime = (dateString) => {
   const d = new Date(dateString);
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+};
+
+const parseSpeakingDetails = value => {
+  if (typeof value !== 'string' || !value.startsWith('SPEAKING_V2:')) return null;
+  try {
+    const parsed = JSON.parse(value.slice('SPEAKING_V2:'.length));
+    return Array.isArray(parsed?.sentences) ? parsed : null;
+  } catch (error) {
+    return null;
+  }
 };
 
 const formatIntervals = (jsonObj) => {
@@ -64,6 +75,7 @@ const fetchRecords = async () => {
         school: isAnon ? '無' : (stu.school || '未知'),
         short_device: parseDevice(record.device_info),
         formatted_datetime: formatDateTime(record.played_at),
+        speaking_details: parseSpeakingDetails(record.correct_words),
         isAnonRecord: isAnon
       };
     });
@@ -96,7 +108,7 @@ const openStudentHistory = (studentId) => {
   showStudentModal.value = true;
 };
 
-const openAddModal = () => { isEditing.value = false; formData.value = { id: null, student_id: '', version: '康軒', volume: 'B1', unit_played: 'L1', score: 100, time_taken_seconds: 15, mistakes: 0, wrong_words: '', correct_words: '', device_info: '手動輸入' }; showModal.value = true; };
+const openAddModal = () => { isEditing.value = false; formData.value = { id: null, student_id: '', version: '', volume: 'B1', unit_played: 'U1', score: 100, time_taken_seconds: 15, mistakes: 0, wrong_words: '', correct_words: '', device_info: '手動輸入' }; showModal.value = true; };
 const openEditModal = (record) => { isEditing.value = true; formData.value = { ...record }; showModal.value = true; };
 
 const saveRecord = async () => {
@@ -115,13 +127,26 @@ const deleteRecord = async (id) => { if (!confirm('⚠️ 確定要刪除這筆�
 
 const exportToCSV = () => {
   if (filteredRecords.value.length === 0) return alert('目前沒有任何成績可以匯出！');
-  const exportData = filteredRecords.value.map(r => ({
-    '測驗時間': r.formatted_datetime, '學校': r.school, '班級': r.class_name, '座號': r.seat_number, '學號': r.student_id, '姓名': r.real_name,
-    '遊戲模式': r.game_type || '單字方塊消消樂', '教科書版本': r.version, '冊數': r.volume, '單元(課)': r.unit_played,
-    '分數': r.score, '耗時(秒)': r.time_taken_seconds, '錯誤次數': r.mistakes, 
-    '不熟單字(錯)': r.wrong_words || '無', '熟練單字(對)': r.correct_words || '無',
-    'IP位址': r.ip_address || '無紀錄', '設備ID與資訊': r.device_info || '無紀錄'
-  }));
+  const exportData = filteredRecords.value.map(r => {
+    const row = {
+      '測驗時間': r.formatted_datetime, '學校': r.school, '班級': r.class_name, '座號': r.seat_number, '學號': r.student_id, '姓名': r.real_name,
+      '遊戲模式': r.game_type || '單字方塊消消樂', '教科書版本': r.version, '冊數': r.volume, '單元(課)': r.unit_played,
+      '總分': r.score, '滿分': r.speaking_details?.totalMaxScore || '', '耗時(秒)': r.time_taken_seconds, '錯漏字數': r.mistakes,
+      '錯漏字': r.wrong_words || '無', '熟練單字(對)': r.speaking_details ? '' : (r.correct_words || '無'),
+      'IP位址': r.ip_address || '無紀錄', '設備ID與資訊': r.device_info || '無紀錄'
+    };
+    r.speaking_details?.sentences.forEach((sentence, index) => {
+      const prefix = `第${index + 1}句`;
+      row[`${prefix}目標句`] = sentence.target;
+      row[`${prefix}辨識文字`] = sentence.transcript;
+      row[`${prefix}得分`] = sentence.score;
+      row[`${prefix}正確字數`] = `${sentence.correctCount}/${sentence.wordCount}`;
+      row[`${prefix}每字配分`] = sentence.pointsPerWord;
+      row[`${prefix}漏字`] = sentence.missedWords?.join('、') || '無';
+      row[`${prefix}多餘字`] = sentence.extraWords?.join('、') || '無';
+    });
+    return row;
+  });
   const csvString = Papa.unparse(exportData);
   const blob = new Blob(['\uFEFF' + csvString], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a'); link.href = URL.createObjectURL(blob);
@@ -143,6 +168,22 @@ const exportToCSV = () => {
 
     <div class="filters-panel retro-element">
 <div class="game-type-tabs">
+        <button class="type-btn" :class="{ active: selectedGameType === '單字大富翁' }" @click="selectedGameType = '單字大富翁'">🏘️ 大富翁</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字開心農場' }" @click="selectedGameType = '單字開心農場'">🌻 開心農場</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字異世界悠閒農莊' }" @click="selectedGameType = '單字異世界悠閒農莊'">✧ 異世界農莊</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字鍊金工房' }" @click="selectedGameType = '單字鍊金工房'">⚗️ 鍊金工房</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字城市建造家' }" @click="selectedGameType = '單字城市建造家'">🏙️ 城市建造家</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字模擬動物園' }" @click="selectedGameType = '單字模擬動物園'">🦁 模擬動物園</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字小朋友下樓梯' }" @click="selectedGameType = '單字小朋友下樓梯'">🪜 小朋友下樓梯</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字馬戲團' }" @click="selectedGameType = '單字馬戲團'">🎪 單字馬戲團</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字Candy Crush' }" @click="selectedGameType = '單字Candy Crush'">🍬 單字 Candy Crush</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字地鐵跑酷' }" @click="selectedGameType = '單字地鐵跑酷'">🚇 地鐵跑酷</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字便利商店' }" @click="selectedGameType = '單字便利商店'">🏪 便利商店</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字西洋棋' }" @click="selectedGameType = '單字西洋棋'">♔ 西洋棋</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字圍棋' }" @click="selectedGameType = '單字圍棋'">⚫ 圍棋</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字象棋' }" @click="selectedGameType = '單字象棋'">帥 象棋</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字鐵路旅遊高手' }" @click="selectedGameType = '單字鐵路旅遊高手'">🚂 鐵路旅遊</button>
+        <button v-for="(type, index) in verbMonopolyTypes" :key="type" class="type-btn" :class="{ active: selectedGameType === type }" @click="selectedGameType = type">🏘️ 動詞大富翁（{{ index === 0 ? '八' : '九' }}）</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字方塊消消樂' }" @click="selectedGameType = '單字方塊消消樂'">🟦 方塊</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字神移動' }" @click="selectedGameType = '單字神移動'">🔠 移動</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字選選樂' }" @click="selectedGameType = '單字選選樂'">✅ 選擇</button>
@@ -161,6 +202,7 @@ const exportToCSV = () => {
         <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅鍊金術(單人)' }" @click="selectedGameType = '單字塔羅鍊金術(單人)'">🔮 鍊金術(單)</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅UNO(單人)' }" @click="selectedGameType = '單字塔羅UNO(單人)'">🃏 塔羅UNO(單)</button>
 
+        <button class="type-btn" :class="{ active: selectedGameType === '單字大富翁（雙人）' }" @click="selectedGameType = '單字大富翁（雙人）'">🏘️ 大富翁（雙人）</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字方塊陣' }" @click="selectedGameType = '單字方塊陣'">⚔️ 對戰方塊</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字吞食天地' }" @click="selectedGameType = '單字吞食天地'">🐎 吞食天地</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅21點' }" @click="selectedGameType = '單字塔羅21點'">🃏 塔羅21(雙)</button>
@@ -170,8 +212,10 @@ const exportToCSV = () => {
         <button class="type-btn" :class="{ active: selectedGameType === '單字小精靈' }" @click="selectedGameType = '單字小精靈'">👻 小精靈</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字俄羅斯方塊' }" @click="selectedGameType = '單字俄羅斯方塊'">🧱 俄羅斯</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字皮卡丘排球' }" @click="selectedGameType = '單字皮卡丘排球'">🏐 皮卡排球</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字皮卡丘排球（雙人）' }" @click="selectedGameType = '單字皮卡丘排球（雙人）'">🏐 皮卡排球（雙人）</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字彈珠台' }" @click="selectedGameType = '單字彈珠台'">🎰 彈珠台</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字憤怒鳥' }" @click="selectedGameType = '單字憤怒鳥'">🐦 憤怒鳥</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單字憤怒鳥（雙人）' }" @click="selectedGameType = '單字憤怒鳥（雙人）'">🐦 憤怒鳥（雙人）</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字看圖辨義' }" @click="selectedGameType = '單字看圖辨義'">🖼️ 看圖辨義</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字音節忍者' }" @click="selectedGameType = '單字音節忍者'">🥷 音節忍者</button>
         <button class="type-btn" :class="{ active: selectedGameType === '英語口說學霸' }" @click="selectedGameType = '英語口說學霸'">🗣️ 口說學霸-多元評量</button>
@@ -195,6 +239,16 @@ const exportToCSV = () => {
       </div>
     </div>
 
+    <p v-if="selectedGameType === '單字大富翁（雙人）'">🏘️ 每位學生各有一筆紀錄：結算現金、勝敗／平手／離場與個人對錯單字。可點姓名查看明細或匯出 CSV。</p>
+    <p v-if="selectedGameType === '單字皮卡丘排球（雙人）'">🏐 每位學生各有一筆紀錄：勝敗／平手／離場、排球比分與個人對錯單字。可點姓名查看明細或匯出 CSV。</p>
+    <p v-if="selectedGameType === '單字憤怒鳥（雙人）'">🐦 每位學生各有一筆紀錄：勝敗／平手／離場、完成字數、分數與個人對錯單字。可點姓名查看明細或匯出 CSV。</p>
+    <p v-if="selectedGameType === '單字大富翁'">🏘️ 分數為本局結算現金；點學生姓名可查看每局對錯單字，也可使用「匯出CSV」下載完整紀錄。</p>
+    <p v-if="selectedGameType === '單字開心農場'">🌻 每次學習逐題儲存，答對一題得 10 分；點學生姓名可查看對錯單字，亦可匯出 CSV。</p>
+    <p v-if="selectedGameType === '單字異世界悠閒農莊'">✧ 每次學習逐題儲存，答對一題得 10 分；點學生姓名可查看對錯單字，亦可匯出 CSV。</p>
+    <p v-if="selectedGameType === '單字鍊金工房'">⚗️ 採集、調合和戰鬥逐題記錄；點學生姓名可查看對錯單字，亦可匯出 CSV。</p>
+    <p v-if="selectedGameType === '單字鐵路旅遊高手'">🚂 每局結束儲存經營分與逐題對錯單字；點學生姓名可查看明細並匯出 CSV。</p>
+    <p v-if="selectedGameType === '英語口說學霸'">🗣️ 每句滿分 100 分、每字平均配分；後台分別顯示三句得分、辨識文字、正確字數、漏字與多餘字，亦可匯出 CSV。</p>
+    <p v-if="verbMonopolyTypes.includes(selectedGameType)">🏘️ 分數為本局結算現金；點學生姓名可查看每局對錯動詞，也可匯出 CSV。</p>
     <div class="table-container retro-element">
       <p v-if="isLoading" class="loading-msg">⏳ 讀取中...</p>
       <table v-else class="retro-table">
@@ -206,11 +260,23 @@ const exportToCSV = () => {
             <td>{{ record.class_name }}</td>
             <td><button class="student-name-link" @click="openStudentHistory(record.student_id)">🔍 <strong>{{ record.real_name }}</strong></button></td>
             <td>
-              <span class="tag">{{ record.version }}</span>
+              <span v-if="record.version" class="tag">{{ record.version }}</span>
               <span class="tag volume-tag" v-if="record.volume">{{ record.volume }}</span>
               <br><strong>{{ record.unit_played }}</strong>
             </td>
-            <td><span class="score-text">{{ record.score }}分</span> ({{ record.time_taken_seconds }}s)<br><small class="mistake-text" v-if="record.mistakes > 0">❌錯{{ record.mistakes }}次</small></td>
+            <td>
+              <span class="score-text">{{ record.score }}分</span> ({{ record.time_taken_seconds }}s)
+              <template v-if="selectedGameType === '英語口說學霸'">
+                <div v-if="record.speaking_details" class="sentence-score-row">
+                  <span v-for="sentence in record.speaking_details.sentences" :key="sentence.number">第{{ sentence.number }}句 {{ sentence.score }}/100</span>
+                </div>
+                <small v-else class="score-breakdown">{{ record.correct_words || '尚無分項成績' }}</small>
+              </template>
+              <br v-if="record.mistakes > 0">
+              <small class="mistake-text" v-if="record.mistakes > 0">
+                {{ selectedGameType === '英語口說學霸' ? `❌錯漏 ${record.mistakes} 題` : `❌錯${record.mistakes}次` }}
+              </small>
+            </td>
             <td>{{ record.short_device }}</td>
             <td><button class="action-btn" @click="openEditModal(record)">✏️</button><button class="action-btn" @click="deleteRecord(record.id)">🗑️</button></td>
           </tr>
@@ -226,13 +292,23 @@ const exportToCSV = () => {
           <div class="history-list">
             <div class="history-item" v-for="item in selectedStudent.history" :key="item.id">
               <div class="hi-header">
-                <strong>{{ item.version }} - {{ item.volume || '未記錄冊數' }} - {{ item.unit_played }}</strong>
+                <strong>{{ verbMonopolyTypes.includes(item.game_type) ? item.unit_played : `${item.version} - ${item.volume || '未記錄冊數'} - ${item.unit_played}` }}</strong>
                 <span>{{ item.formatted_datetime }}</span>
               </div>
               <div class="hi-body"><span class="hi-score">{{ item.score }} 分</span><span class="hi-details">花費 {{ item.time_taken_seconds }} 秒 | 錯 {{ item.mistakes }} 次</span></div>
               <div class="hi-words-box">
+                <div v-if="item.speaking_details" class="speaking-details">
+                  <article v-for="sentence in item.speaking_details.sentences" :key="sentence.number">
+                    <h4>第 {{ sentence.number }} 句：{{ sentence.score }} / 100</h4>
+                    <p><strong>目標：</strong>{{ sentence.target }}</p>
+                    <p><strong>辨識：</strong>{{ sentence.transcript || '未記錄' }}</p>
+                    <p><strong>正確：</strong>{{ sentence.correctCount }} / {{ sentence.wordCount }} 字（每字 {{ sentence.pointsPerWord }} 分）</p>
+                    <p><strong>漏字：</strong>{{ sentence.missedWords?.join('、') || '無' }}</p>
+                    <p><strong>多餘字：</strong>{{ sentence.extraWords?.join('、') || '無' }}</p>
+                  </article>
+                </div>
                 <div v-if="item.wrong_words" class="wrong-box"><strong>⚠️ 錯：</strong>{{ item.wrong_words }}</div>
-                <div v-if="item.correct_words" class="correct-box"><strong>🌟 對：</strong>{{ item.correct_words }}</div>
+                <div v-if="item.correct_words && !item.speaking_details" class="correct-box"><strong>🌟 對：</strong>{{ item.correct_words }}</div>
                 <div v-if="item.word_intervals" class="intervals-row"><strong>⏱️ 秒數：</strong>
                   <span v-for="i in formatIntervals(item.word_intervals)" :key="i.word">{{ i.word }}({{ i.time }}s) </span>
                 </div>
@@ -281,6 +357,9 @@ const exportToCSV = () => {
 .retro-table th, .retro-table td { padding: 12px; border-bottom: 2px solid var(--border-color); white-space: nowrap; }
 .retro-table th { background: var(--tab-bg); font-weight: 900; }
 .score-text { font-weight: 900; color: var(--danger-color); font-size: 1.2rem; }
+.score-breakdown { color: var(--text-muted); font-weight: bold; white-space: normal; }
+.sentence-score-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.sentence-score-row span { padding: 3px 6px; border-radius: 999px; background: #fff3e0; color: #9a3412; font-size: .75rem; font-weight: 900; }
 .mistake-text { color: var(--danger-color); font-weight: bold; }
 .tag { background: var(--info-bg); padding: 2px 6px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.8rem; font-weight: bold; margin-right: 4px; }
 .volume-tag { background: var(--success-bg); color: var(--success-color); border-color: var(--success-color); }
@@ -299,6 +378,10 @@ const exportToCSV = () => {
 
 .wrong-box { color: var(--danger-color); margin-bottom: 6px; }
 .correct-box { color: var(--success-color); margin-bottom: 6px; }
+.speaking-details { display: grid; gap: 8px; margin-bottom: 10px; }
+.speaking-details article { padding: 10px; border: 1px solid var(--border-color); border-radius: 7px; background: var(--tab-bg); }
+.speaking-details h4 { margin: 0 0 7px; color: #c2410c; }
+.speaking-details p { margin: 4px 0; white-space: normal; line-height: 1.45; }
 .intervals-row { color: var(--text-muted); font-size: 0.85rem; border-top: 1px dashed var(--border-color); padding-top: 5px; margin-top: 5px; }
 
 .form-grid { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px;}
