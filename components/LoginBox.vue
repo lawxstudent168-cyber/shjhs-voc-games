@@ -1,11 +1,14 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
+import { findStudentForLogin } from '~/lib/student-identity';
+import { classSeatLoginAllowed, grade7SchoolIdOnly } from '~/lib/student-login-policy';
 
 const props = defineProps({ schoolPhone: { type: String, default: '0000' } });
 const supabase = useSupabaseClient();
 const studentCookie = useCookie('currentStudent', { maxAge: 60 * 60 * 24 * 7 });
 
 const classOptions = ref([]);
+const legacyClassOptions = computed(() => classOptions.value.filter(cls => classSeatLoginAllowed(cls, accessSettings.value)));
 const seatOptions = Array.from({ length: 40 }, (_, i) => i + 1);
 const selectedClass = ref('');
 const selectedSeat = ref('');
@@ -49,13 +52,16 @@ const setMode = (mode) => {
 };
 
 onMounted(async () => {
-  // 1. 抓取班級選單
-  const { data: studentsData } = await supabase.from('students').select('class_name');
-  if (studentsData) {
-    const classes = new Set(studentsData.map(s => s.class_name).filter(Boolean));
-    classOptions.value = Array.from(classes).sort();
-    if (classOptions.value.length > 0) selectedClass.value = classOptions.value[0];
+  // Supabase 單次查詢預設最多回傳 1000 筆；逐頁取得班級，避免八、九年級被截掉。
+  const classes = new Set();
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabase.from('students').select('id,class_name').order('id').range(offset, offset + 999);
+    if (error || !data?.length) break;
+    data.forEach(student => { if (student.class_name) classes.add(student.class_name); });
+    if (data.length < 1000) break;
   }
+  classOptions.value = Array.from(classes).sort();
+  if (classOptions.value.length > 0) selectedClass.value = classOptions.value[0];
 
   // 2. 抓取系統開放時間設定
   const { data: sysData } = await supabase.from('system_settings')
@@ -63,8 +69,14 @@ onMounted(async () => {
     .eq('id', 1).single();
   if (sysData) {
     accessSettings.value = sysData;
-    studentNumberSchemaAvailable.value = Object.prototype.hasOwnProperty.call(sysData, 'student_number_login_enabled');
-    if (sysData.student_number_login_enabled === true) loginIdentifierMode.value = 'school_student_id';
+    const hasSetting = Object.prototype.hasOwnProperty.call(sysData, 'student_number_login_enabled');
+    const { error: schoolIdError } = hasSetting
+      ? await supabase.from('students').select('school_student_id').limit(1)
+      : { error: true };
+    studentNumberSchemaAvailable.value = hasSetting && !schoolIdError;
+    if (!studentNumberSchemaAvailable.value) accessSettings.value.student_number_login_enabled = false;
+    if (accessSettings.value.student_number_login_enabled) loginIdentifierMode.value = 'school_student_id';
+    if (!legacyClassOptions.value.includes(selectedClass.value)) selectedClass.value = legacyClassOptions.value[0] || '';
   }
 });
 
@@ -97,24 +109,29 @@ const handleLogin = async () => {
       errorMsg.value = '⚠️ 請填寫完整登入資料！'; isLoading.value = false; return; 
     }
 
-    let query = supabase.from('students').select('*').eq('pin_code', pinCode.value.trim());
     let loginMethod = 'class_seat';
     if (accessSettings.value.student_number_login_enabled && loginIdentifierMode.value === 'school_student_id') {
       const normalizedStudentId = schoolStudentId.value.trim();
       if (!/^\d{7,12}$/.test(normalizedStudentId)) {
         errorMsg.value = '⚠️ 請輸入正確的正式學號！'; isLoading.value = false; return;
       }
-      query = query.eq('school_student_id', normalizedStudentId).like('class_name', '7%');
       loginMethod = 'school_student_id';
     } else {
       if (!selectedClass.value || !selectedSeat.value) {
         errorMsg.value = '⚠️ 請填寫完整登入資料！'; isLoading.value = false; return;
       }
-      const studentIdStr = `${selectedClass.value}${String(selectedSeat.value).padStart(2, '0')}`;
-      query = query.eq('student_id', studentIdStr);
+      if (!classSeatLoginAllowed(selectedClass.value, accessSettings.value)) {
+        errorMsg.value = '701～709 班目前只開放正式學號登入。'; isLoading.value = false; return;
+      }
     }
 
-    const { data, error } = await query.maybeSingle();
+    const { data, error } = await findStudentForLogin(supabase, {
+      mode: loginMethod,
+      pin: pinCode.value.trim(),
+      className: selectedClass.value,
+      seatNumber: selectedSeat.value,
+      schoolStudentId: schoolStudentId.value.trim()
+    });
     if (error || !data) { errorMsg.value = '❌ 找不到該學生或密碼錯誤！'; isLoading.value = false; return; }
     
     let browserId = localStorage.getItem('device_browser_id');
@@ -171,14 +188,14 @@ const handleLogin = async () => {
     <div v-if="loginMode === 'student'" class="login-section">
       <div v-if="accessSettings.student_number_login_enabled" class="identifier-tabs" aria-label="選擇學生登入方式">
         <button type="button" :class="{ active: loginIdentifierMode === 'school_student_id' }" @click="loginIdentifierMode = 'school_student_id'; errorMsg = ''">正式學號</button>
-        <button type="button" :class="{ active: loginIdentifierMode === 'legacy' }" @click="loginIdentifierMode = 'legacy'; errorMsg = ''">班級＋座號</button>
+        <button v-if="legacyClassOptions.length" type="button" :class="{ active: loginIdentifierMode === 'legacy' }" @click="loginIdentifierMode = 'legacy'; errorMsg = ''">{{ grade7SchoolIdOnly(accessSettings) ? '班級＋座號（710、八、九年級）' : '班級＋座號' }}</button>
       </div>
       <div v-if="accessSettings.student_number_login_enabled && loginIdentifierMode === 'school_student_id'" class="input-group">
-        <label>正式學號（目前開放七年級）</label>
+        <label>正式學號（目前開放 701～709 班）</label>
         <input v-model="schoolStudentId" type="text" inputmode="numeric" autocomplete="username" maxlength="12" class="retro-input" placeholder="例如：1150001" @keyup.enter="handleLogin" />
       </div>
       <div v-else class="form-grid">
-        <div class="input-group"><label>班級</label><select v-model="selectedClass" class="retro-input"><option v-for="c in classOptions" :key="c" :value="c">{{ c }}</option></select></div>
+        <div class="input-group"><label>班級</label><select v-model="selectedClass" class="retro-input"><option v-for="c in legacyClassOptions" :key="c" :value="c">{{ c }}</option></select></div>
         <div class="input-group"><label>座號</label><select v-model="selectedSeat" class="retro-input"><option v-for="s in seatOptions" :key="s" :value="s">{{ s }}</option></select></div>
       </div>
       <div class="input-group" style="margin-top:15px;">
