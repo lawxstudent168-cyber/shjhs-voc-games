@@ -1,6 +1,8 @@
 name: Windows exam desktop installers
 on:
   workflow_dispatch:
+  push:
+    branches: [desktop/windows-installers]
 permissions:
   contents: read
 jobs:
