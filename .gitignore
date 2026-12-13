@@ -27,3 +27,6 @@ logs
 public/audio/*.mp3
 public/audio/low/*.mp3
 public/audio/low no tag/*.mp3
+
+/desktop/src-tauri/target/
+/desktop/installers/

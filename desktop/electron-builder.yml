@@ -1,0 +1,14 @@
+appId: org.shjhs.examstudio.electron
+productName: English Exam Studio Electron
+extraMetadata:
+  main: desktop/electron/main.cjs
+  version: 0.1.0
+directories:
+  output: desktop/installers
+files:
+  - desktop/dist/**/*
+  - desktop/electron/main.cjs
+  - '!node_modules/**/*'
+win:
+  icon: desktop/src-tauri/icons/icon.ico
+  target: nsis

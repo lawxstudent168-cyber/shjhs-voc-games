@@ -1,0 +1,38 @@
+name: Windows exam desktop installers
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tauri:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci --ignore-scripts
+      - run: npm run desktop:tauri
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exam-studio-tauri-windows
+          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+  electron:
+    needs: tauri
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run desktop:electron:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exam-studio-electron-windows
+          path: desktop/installers/*.exe
+          if-no-files-found: error
